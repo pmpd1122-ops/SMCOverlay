@@ -4,7 +4,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <application android:label="SMC Overlay" android:theme="@android:style/Theme.DeviceDefault.Light">
+    <queries>
+        <package android:name="net.metaquotes.metatrader5"/>
+        <package android:name="net.metaquotes.metatrader4"/>
+    </queries>
+    <application android:label="MT5Z"
+        android:icon="@drawable/mt5z_icon"
+        android:roundIcon="@drawable/mt5z_icon"
+        android:theme="@android:style/Theme.DeviceDefault.Light">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
