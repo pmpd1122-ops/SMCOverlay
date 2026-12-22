@@ -16,11 +16,8 @@ data class Snap(val tf: String, val time: Long, val trend: Int, val hi: Double, 
 
 /** ดู HTF ก่อนแล้วไล่ลง LTF */
 object Mtf {
-    val all = listOf("W1", "D1", "H4", "H1", "M15", "M5", "M3", "M1")
-    private val parents = mapOf(
-        "H4" to listOf("W1"), "H1" to listOf("D1"), "M15" to listOf("H4"),
-        "M5" to listOf("H1", "M15"), "M3" to listOf("M15"), "M1" to listOf("M5")
-    )
+    val all = listOf("H1", "M15", "M5", "M1")
+    private val parents = mapOf("M5" to listOf("H1", "M15"), "M1" to listOf("M5"))
     private val ocr by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
     /** อ่าน TF จากส่วนบนของจอ MT5 (เรียกจากเธรดเบื้องหลังเท่านั้น) */
@@ -64,15 +61,15 @@ object Mtf {
         Snap(tf, q[0].toLong(), q[1].toInt(), q[2].toDouble(), q[3].toDouble(), z)
     } catch (e: Throwable) { null }
 
+    /** ใช้ H1 หรือ M15 ตัวที่สแกนล่าสุด */
     fun parent(sp: SharedPreferences, tf: String): Snap? =
-        parents[tf]?.firstNotNullOfOrNull { load(sp, it) }
+        parents[tf]?.mapNotNull { load(sp, it) }?.maxByOrNull { it.time }
 
     fun guide(tf: String, htf: Snap?): String = when {
         htf != null -> "${htf.tf} → $tf หาจุดสับ" + (if (htf.old()) " · ข้อมูล ${htf.tf} เก่า สแกนใหม่" else "")
-        tf == "W1" -> "จำ W1 แล้ว → ไป H4"
-        tf == "D1" -> "จำ D1 แล้ว → ไป H1"
-        tf == "H4" -> "จำ H4 แล้ว → ไป M15"
-        tf == "H1" -> "จำ H1 แล้ว → ไป M5"
-        else -> "สแกน HTF ก่อน: ไป " + parents[tf]?.first() + " แล้วค่อยกลับมา $tf"
+        tf == "H1" || tf == "M15" -> "จำ $tf แล้ว → ไป M5"
+        tf == "M5" -> "สแกน H1 หรือ M15 ก่อน แล้วกลับมา M5"
+        tf == "M1" -> "สแกน M5 ก่อน แล้วกลับมา M1"
+        else -> "ใช้เฉพาะ H1/M15 → M5 หรือ M5 → M1"
     }
 }

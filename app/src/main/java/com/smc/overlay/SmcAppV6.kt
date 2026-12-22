@@ -688,7 +688,14 @@ class OverlayView(ctx: Context) : View(ctx) {
             val tw = txt.measureText(it.label)
             c.drawText(it.label, (it.x1 + it.x2) / 2 - tw / 2, it.y - 12, txt)
         }
-        for (m in marks) arrow(c, m)
+        for (m in marks) {
+            arrow(c, m)
+            val ly = if (m.bull) m.y + 128f else m.y - 92f
+            mp.textSize = 46f; mp.typeface = face
+            val lx = m.x - mp.measureText(m.label) / 2
+            mp.style = Paint.Style.STROKE; mp.strokeWidth = 10f; mp.color = Color.BLACK; c.drawText(m.label, lx, ly, mp)
+            mp.style = Paint.Style.FILL; mp.color = Color.YELLOW; c.drawText(m.label, lx, ly, mp)
+        }
         if (cl != null) c.restore()
         val d = dash
         if (d != null) {
@@ -1039,7 +1046,7 @@ class CaptureService : Service() {
             val bt = axis.price((c.bodyTop + ct).toDouble()); val bb = axis.price((c.bodyBottom + ct).toDouble())
             if (c.bull) MBar(bb, hi, lo, bt) else MBar(bt, hi, lo, bb)
         }
-        val manual = sp.getString("tf_manual", "") ?: ""
+        val manual = (sp.getString("tf_manual", "") ?: "").takeIf { it in Mtf.all } ?: ""
         val tf = if (manual != "") manual else Mtf.read(full)
         if (tf == null) { show("SMC: อ่าน TF ไม่ได้ กดปุ่ม TF ในเมนูเพื่อเลือกเอง"); stable = 0; return }
         if (tf != sp.getString("mem_tf", "")) {      // เปลี่ยน TF: ไม่เอาแท่งคนละ TF มาปนกัน
@@ -1223,23 +1230,55 @@ class CaptureService : Service() {
         if (pm == null) { if (parent != null) pmLines.add("รอราคากวาด $$$ ในโซน " + htfName to gray) }
         else {
             val col = if (pm.bull) cyan else pink
-            pmLines.add((if (pm.bull) "▲ BUY " else "▼ SELL ") + pm.step + "/4 · " + pm.state to col)
+            pmLines.add((if (pm.bull) "▲ BUY " else "▼ SELL ") + (if (pm.step == 4) "สับ · " else "รอ · ") + pm.state to col)
             if (pm.step == 4) {
-                pmLines.add("สับ " + f(pm.entry) + " · โดด (SL) " + f(pm.sl) to col)
+                pmLines.add("สับ " + f(pm.entry) + (if (pm.addAt >= 0) " · เติม " + f(pm.add) else "") + " · SL " + f(pm.sl) to col)
                 pmLines.add("TP1 " + f(pm.tp1) + " · TP2 " + f(pm.tp2) to gray)
                 pmLines.add("MSS " + f(pm.mss) + " · โดดถ้าปิด" + (if (pm.bull) "ต่ำกว่า " else "สูงกว่า ") + f(pm.cut) to gray)
             }
         }
-        lines.add("-" to gray)
-        lines.addAll(pmLines)
-        marks = if (pm != null && pm.step == 4 && pm.entryAt >= off && pm.entryAt < off + n)
-            listOf(Mark(xOf(pm.entryAt), yOf(if (pm.bull) bars[pm.entryAt].l else bars[pm.entryAt].h), pm.bull, true))
-        else emptyList()
+        marks = if (pm == null || pm.step != 4) emptyList() else
+            listOf(pm.entryAt to "สับ", pm.addAt to "เติม").filter { it.first >= 0 && it.first >= off && it.first < off + n }
+                .map { Mark(xOf(it.first), yOf(if (pm.bull) bars[it.first].l else bars[it.first].h), pm.bull, true,
+                    it.second + (if (pm.bull) " BUY" else " SELL")) }
         val dx = ax - W * 0.07f - dashW()
-        val small = ArrayList<Pair<String, Int>>()
-        small.add(lines[0])
-        small.add("ราคา " + f(price) to gray)
-        small.addAll(pmLines)
+        // ---- แดชบอร์ดอัจฉริยะ: บอกก่อนว่าตอนนี้ต้องทำอะไร ----
+        val green = 0xFF22C55E.toInt()
+        val on = pm != null && pm.step == 4
+        val done = pm != null && pm.exitAt >= 0
+        val tp2Hit = pm != null && pm.state.startsWith("ถึง TP2")
+        val gain = if (pm != null && on) (if (pm.bull) price - pm.entry else pm.entry - price) else 0.0
+        val fresh = pm != null && on && pm.entryAt >= bars.size - 3
+        val act: Pair<String, Int> = when {
+            parent == null -> Mtf.guide(tf, null) to Color.YELLOW
+            htf == 0 -> "รอ " + htfName + " เลือกทิศ" to gray
+            pm == null || !on -> "รอกวาด LQ " + (if (htf > 0) "▲ หา BUY" else "▼ หา SELL") to Color.YELLOW
+            done -> "โดดแล้ว · รอรอบใหม่" to amber
+            tp2Hit -> "ถึง TP2 · เก็บกำไร" to green
+            pm.passed -> "MSS ผ่าน · ถือยาว" to green
+            fresh -> "สับ " + (if (pm.bull) "BUY" else "SELL") + " ได้เลย" to (if (pm.bull) cyan else pink)
+            gain > 3.0 -> "วิ่งไปแล้ว · อย่าไล่ราคา" to amber
+            else -> "รอผ่าน MSS" to (if (pm.bull) cyan else pink)
+        }
+        val smart = ArrayList<Pair<String, Int>>()
+        smart.add(act)
+        smart.add((if (parent == null) tf else htfName + (if (htf > 0) " ▲" else if (htf < 0) " ▼" else " –") + " → " + tf) +
+            " · " + Sess.now() to gray)
+        if (parent != null && parent.old()) smart.add("⚠ ข้อมูล " + htfName + " เก่า สแกนใหม่" to amber)
+        if (pm != null && on) {
+            fun mk(ok: Boolean) = if (ok) "✔" else "○"
+            val mssMark = if (pm.passed) "✔" else if (pm.state.startsWith("โดด: MSS")) "✘" else "○"
+            smart.add("✔กวาด ✔สับ " + mk(pm.addAt >= 0) + "เติม " + mssMark + "MSS" to Color.WHITE)
+            smart.add("สับ " + f(pm.entry) + (if (pm.addAt >= 0) " · เติม " + f(pm.add) else "") to Color.WHITE)
+            smart.add("SL " + f(pm.sl) + " · MSS " + f(pm.mss) to pink)
+            smart.add("TP1 " + f(pm.tp1) + " · TP2 " + f(pm.tp2) to cyan)
+            if (!done) smart.add("ตอนนี้ " + String.format(java.util.Locale.US, "%+.2f", gain) + " $" to (if (gain >= 0) green else amber))
+        }
+        smart.add("ราคา " + f(price) + " · " + zoneTxt to gray)
+        if (ctxt != null) smart.add(ctxt to amber)
+        val full = ArrayList<Pair<String, Int>>(smart)
+        full.add("-" to gray)
+        full.addAll(lines.filter { it.first != ctxt && !it.first.startsWith("ราคา ") })
         val pmItems = if (pm == null || pm.step < 4) emptyList() else listOf(
             Triple("Entry", pm.entry, Color.WHITE), Triple("SL", pm.sl, pink),
             Triple("TP1", pm.tp1, cyan), Triple("TP2", pm.tp2, cyan),
@@ -1249,17 +1288,15 @@ class CaptureService : Service() {
         // ป้ายจุดที่โดนกวาด: เส้นที่ระดับ $$$ และป้ายที่ปลายไส้
         val pmSweep = if (pm == null || pm.sweepAt < off || pm.sweepAt >= off + n) emptyList() else {
             val x = xOf(pm.sweepAt)
-            val yl = yOf(pm.level); val yw = yOf(pm.wick)
+            val yl = yOf(pm.level)
             listOf(
-                Item((x - spacing * 12).coerceAtLeast(0f), x, yl, "$$$ " + f(pm.level), Color.YELLOW),
-                Item(x - spacing * 2, x + spacing * 2, yw, "กวาดตรงนี้", Color.YELLOW)
+                Item((x - spacing * 12).coerceAtLeast(0f), x, yl, "$$$ " + f(pm.level), Color.YELLOW)
             ).filter { it.y > ct && it.y < cb }
         }
         // ป้าย "สับ" ตรงจุดเข้า และ "จุดโดด" ที่ระดับ SL
         val pmEntry = if (pm == null || pm.step < 4 || pm.entryAt < off || pm.entryAt >= off + n) emptyList() else {
             val x = xOf(pm.entryAt)
             listOf(
-                Item(x - spacing * 3, x + spacing * 3, yOf(pm.entry), "สับ " + (if (pm.bull) "BUY" else "SELL"), Color.YELLOW),
                 Item(x - spacing * 3, x + spacing * 3, yOf(pm.sl), "จุดโดด", pink)
             ).filter { it.y > ct && it.y < cb }
         }
@@ -1278,7 +1315,7 @@ class CaptureService : Service() {
             if (!firstRun && sp.getBoolean("f_alert", true) && pm != null && pm.entryAt >= bars.size - 5)
                 alert("MT5Z: สับ " + (if (pm.bull) "BUY" else "SELL") + " " + tf, "ราคา " + f(pm.entry) + " · SL " + f(pm.sl))
         }
-        val shown = if (fullDash) lines else small
+        val shown = if (fullDash) full else smart
         dashLines = shown.size
         val dash = if (fDash) Dash(dx, ct + 8f, dashW(), shown) else null
         val clipR = RectF(0f, ct.toFloat(), rightX, cb.toFloat())

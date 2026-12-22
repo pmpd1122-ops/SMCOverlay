@@ -1,12 +1,14 @@
 package com.smc.overlay
 
-/** ลำดับเข้าเทรด SMC Pro Max: โครงสร้าง -> โซน -> กวาด+รีเจค -> CISD -> รีเทส */
+/** ลำดับเข้าเทรด SMC Pro Max: โครงสร้าง HTF -> กวาด LQ+รีเจค (สับ) -> รีเทส (เติม) -> MSS (ถือ/โดด) */
 data class Setup(
     val bull: Boolean, val step: Int, val sweepAt: Int, val entryAt: Int,
     val entry: Double, val sl: Double, val tp1: Double, val tp2: Double, val state: String,
     val level: Double = 0.0, val wick: Double = 0.0,   // ระดับที่โดนกวาด และปลายไส้ที่กวาด
     val mss: Double = 0.0, val cut: Double = 0.0,      // MSS ที่ต้องผ่าน และระดับที่ปิดหลุดแล้วโดด
-    val exitAt: Int = -1, val exit: Double = 0.0
+    val exitAt: Int = -1, val exit: Double = 0.0,
+    val addAt: Int = -1, val add: Double = 0.0,      // จุดเติมตอนรีเทส
+    val passed: Boolean = false
 )
 
 object ProMax {
@@ -33,6 +35,8 @@ object ProMax {
         var levelAt = -1
         for (i in 0 until m) {
             if (pivot(i - 3, 3)) { level = far(bars[i - 3]); levelAt = i - 3 }
+            // ไส้ถัดมาภายใน 5 แท่งที่ไปไกลกว่าเดิมแล้วปิดกลับ = ใช้ไส้นั้นแทน
+            if (s >= 0 && i - s <= 5 && (far(bars[i]) - far(bars[s])) * d < 0 && (bars[i].c - swept) * d > 0) s = i
             if (level.isNaN() || (far(bars[i]) - level) * d >= 0) continue
             if ((bars[i].c - level) * d > 0) { s = i; swept = level; from = levelAt }    // ไส้ทะลุแล้วปิดกลับ = กวาด + รีเจค
             level = Double.NaN
@@ -49,35 +53,31 @@ object ProMax {
         fun wait(step: Int, t: String) = Setup(bull, step, s, -1, 0.0, sl, 0.0, 0.0, t, swept, ext)
 
         if (!trendOk) return wait(0, "รอ BOS/MSS ให้ตรงทิศ")
-        if (!inZone) return wait(1, "กวาดนอกโซน OB/DZ/SZ")
-        val cisd = sigs.firstOrNull { it.type == "CISD" && it.bull == bull && it.to > s && it.to <= s + 15 }
-            ?: return wait(2, "กวาดแล้ว รอ CISD")
-        var e = -1
-        for (p in cisd.to + 1 until m - 1) {
-            if (pivot(p, 1) && (far(bars[p]) - ext) * d > 0) { e = p + 1; break }
-        }
-        if ((s + 1..(if (e < 0) m else e)).any { hit(bars[it], sl) }) return null   // โซนเสียก่อนได้เข้า
-        if (e < 0) return wait(3, if (bull) "รอรีเทส ยกโลว์" else "รอรีเทส กดไฮ")
 
+        // สับทันทีที่แท่งกวาด LQ ปิดรีเจคกลับ ส่วนรีเทสเป็นจุดเติม
+        val e = s
         val entry = bars[e].c
         val prev = bars.subList(maxOf(0, s - 40), s + 1)
         val near = if (bull) prev.maxOf { it.h } else prev.minOf { it.l }
         val major = if (bull) hi else lo                       // ไฮ/โลว์เดิมของ HTF
-        val tp1 = if ((major - entry) * d > 0) major else near   // TP1 โซนไฮ/โลว์เดิม
-        if ((tp1 - entry) * d <= 0) return null
-        val arrow = sl + d * (hi - lo)                           // TP2 ปลายลูกศร: ระยะสวิง HTF วัดจากจุด SL
+        var tp1 = if ((major - entry) * d > 0) major else near   // TP1 โซนไฮ/โลว์เดิม
+        if ((tp1 - entry) * d <= 0) tp1 = entry + d * Math.abs(entry - sl) * 2
+        val arrow = sl + d * (hi - lo)                           // TP2 เต็มสวิง HTF
         val tp2 = if ((arrow - tp1) * d > 0) arrow else tp1
 
-        // ข้อ 8: MSS ผ่านได้ถือ ผ่านไม่ได้ (ปิดหลุดจุดรีเทสก่อน) โดด
-        val mss = bars.subList(s, e + 1).let { r -> if (bull) r.maxOf { it.h } else r.minOf { it.l } }
-        val cut = far(bars[e - 1])
+        // MSS = โครงสร้างภายในก่อนกวาด ผ่านได้ถือ ปิดกลับข้ามระดับ LQ ก่อนผ่านให้โดด
+        val inner = bars.subList(maxOf(0, s - 12), s + 1)
+        val mss = if (bull) inner.maxOf { it.h } else inner.minOf { it.l }
+        val cut = swept
         var passed = false
         var exitAt = -1
         var exit = 0.0
-        var state = "ถือ"
+        var addAt = -1
+        var add = 0.0
+        var state = "รอผ่าน MSS"
         var safe = false
         var got1 = false
-        var retested = false       // ข้อ 10: ต้องมีรีเทสหลังเข้าก่อนกันหน้าทุน
+        var retested = false       // ต้องมีรีเทสก่อนกันหน้าทุน
         for (i in e + 1..m) {
             val b = bars[i]
             val best = if (bull) b.h else b.l
@@ -90,10 +90,14 @@ object ProMax {
             if (i < m && !passed && (b.c - cut) * d < 0) { state = "โดด: MSS ไม่ผ่าน"; exitAt = i; exit = b.c; break }
             if ((best - tp2) * d >= 0) { state = "ถึง TP2"; break }
             if ((best - tp1) * d >= 0) got1 = true
-            if (i < m && i - 1 > e && pivot(i - 1, 1)) retested = true
+            if (i < m && i - 1 > e && pivot(i - 1, 1) && (far(bars[i - 1]) - ext) * d > 0) {
+                retested = true
+                if (addAt < 0) { addAt = i; add = b.c }
+            }
             if (retested && (best - entry) * d >= BE) safe = true
-            state = if (got1) "ถึง TP1 ถือต่อ" else if (safe) "เลื่อน SL มาที่ทุน" else if (passed) "MSS ผ่าน ถือ" else "รอผ่าน MSS"
+            state = if (got1) "ถึง TP1 ถือต่อ" else if (safe) "เลื่อน SL มาที่ทุน" else if (passed) "MSS ผ่าน ถือยาว" else "รอผ่าน MSS"
         }
-        return Setup(bull, 4, s, e, entry, sl, tp1, tp2, state, swept, ext, mss, cut, exitAt, exit)
+        if (inZone) state += " · ในโซน"
+        return Setup(bull, 4, s, e, entry, sl, tp1, tp2, state, swept, ext, mss, cut, exitAt, exit, addAt, add, passed)
     }
 }

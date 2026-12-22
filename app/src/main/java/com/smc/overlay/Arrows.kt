@@ -83,4 +83,4 @@ object Arrows {
     }
 }
 
-data class Mark(val x: Float, val y: Float, val bull: Boolean, val solid: Boolean)
+data class Mark(val x: Float, val y: Float, val bull: Boolean, val solid: Boolean, val label: String = "")
