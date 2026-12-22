@@ -1074,9 +1074,10 @@ class CaptureService : Service() {
     private fun isLive(tf: String, st: Setup, price: Double, size: Int): Boolean {
         val dir = if (st.bull) "b" else "s"
         val k = "live_" + tf + "_" + dir
-        if (Math.abs(sp.getFloat(k, 0f) - price) < 0.3) return true      // จับได้ทันไว้แล้ว
+        val now = System.currentTimeMillis()
+        if (Math.abs(sp.getFloat(k, 0f) - price) < 0.3 && now - sp.getLong(k + "_t", 0L) < 6 * 3600_000L) return true      // จับได้ทันไว้แล้ว
         if (st.entryAt < size - 3) return false                          // ย้อนหลัง
-        sp.edit().putFloat(k, price.toFloat()).apply()
+        sp.edit().putFloat(k, price.toFloat()).putLong(k + "_t", now).apply()
         return true
     }
 
@@ -1135,7 +1136,8 @@ class CaptureService : Service() {
         val pal = Theme.pal(sp.getInt("th_theme", 0)).also { p -> for (i in p.indices) p[i] = sp.getInt("c$i", p[i]) }
         // บันทึก TF นี้เป็นราคาจริง แล้วดึงโซน HTF มาใช้
         Mtf.save(sp, Mtf.snapshot(tf, inf, all, Signals.zones(bars, swing, all), bars, dl))
-        val parent = Mtf.parent(sp, tf)
+        // ข้อมูล HTF ที่ราคาห่างเกินไป = น่าจะเป็นคนละสัญลักษณ์ ไม่เอามาใช้
+        val parent = Mtf.parent(sp, tf)?.takeIf { p -> (price + dl) in (p.lo - (p.hi - p.lo))..(p.hi + (p.hi - p.lo)) }
         val htf = parent?.trend ?: 0
         val htfName = parent?.tf ?: "HTF"
         val htfZones = parent?.zones?.map { it.copy(top = it.top - dl, bottom = it.bottom - dl) } ?: emptyList()
@@ -1158,7 +1160,7 @@ class CaptureService : Service() {
         for (q in liqs) {
             val col = if (q.kind == "EQH") sp.getInt("c_eqh", 0xFFFF9AA2.toInt()) else sp.getInt("c_eql", 0xFF9AE6B4.toInt())
             items.add(Item(xOf(q.from), if (q.swept) xOf(q.sweepAt) else rightX, yOf(q.level),
-                q.kind + (if (q.swept) " ⚡กวาด" else ""), col))
+                q.kind + (if (!q.swept) "" else if (q.sweepAt == bars.size - 1) " ⚡กำลังกวาด (รอปิด)" else " ⚡กวาด"), col))
         }
         val colFvg = pal[0]; val colOb = pal[1]; val colDm = pal[2]; val colSp = pal[3]
         val boxes = zs.map { z ->
@@ -1375,13 +1377,13 @@ class CaptureService : Service() {
         val pmExit = if (pm == null || pm.exitAt < off || pm.exitAt >= off + n || yOf(pm.exit) <= ct || yOf(pm.exit) >= cb) emptyList()
             else listOf(Item(xOf(pm.exitAt) - spacing * 2, xOf(pm.exitAt) + spacing * 2, yOf(pm.exit), "โดดตรงนี้", pink))
         if (pm != null && pm.exitAt >= bars.size - 4) {
-            val key = pm.bull.toString() + Math.round(pm.entry * 10)
+            val key = pm.bull.toString() + Math.round((pm.entry + dl) * 10)
             if (key != sp.getString("pm_exit", "")) {
                 sp.edit().putString("pm_exit", key).apply()
                 if (sp.getBoolean("f_alert", true)) alert("MT5Z: " + pm.state, "ระดับ " + f(pm.exit))
             }
         }
-        val pmKey = if (pm == null || pm.step < 4) "" else pm.bull.toString() + Math.round(pm.entry * 10)
+        val pmKey = if (pm == null || pm.step < 4) "" else pm.bull.toString() + Math.round((pm.entry + dl) * 10)
         if (pmKey != "" && pmKey != sp.getString("pm_key", "")) {
             sp.edit().putString("pm_key", pmKey).apply()
             if (sp.getBoolean("f_alert", true) && pm != null && pm.entryAt >= bars.size - 5)
@@ -1392,7 +1394,7 @@ class CaptureService : Service() {
         val dash = if (fDash) Dash(dx, ct + 8f, dashW(), shown) else null
         val clipR = RectF(0f, ct.toFloat(), rightX, cb.toFloat())
         if (pm != null && pm.adds.isNotEmpty() && pm.adds.last().first >= bars.size - 4) {
-            val k = pm.bull.toString() + Math.round(pm.entry * 10) + "_" + pm.adds.size
+            val k = pm.bull.toString() + Math.round((pm.entry + dl) * 10) + "_" + pm.adds.size
             if (k != sp.getString("pm_add", "")) {
                 sp.edit().putString("pm_add", k).apply()
                 if (sp.getBoolean("f_alert", true)) alert("MT5Z: จุดเติม " + (pm.adds.size + 1) + " " + tf, "ราคา " + f(pm.adds.last().second))
