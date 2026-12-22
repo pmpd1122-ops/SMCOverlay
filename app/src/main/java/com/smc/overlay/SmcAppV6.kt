@@ -633,14 +633,15 @@ class OverlayView(ctx: Context) : View(ctx) {
 
     private fun arrow(c: Canvas, m: Mark) {
         val k = if (m.bull) 1f else -1f
-        val y = m.y + 10f * k
+        val y = m.y + 12f * k          // ปลายลูกศรชี้เข้าหาแท่ง
         val p = Path().apply {
-            moveTo(m.x, y); lineTo(m.x + 16f, y + 20f * k); lineTo(m.x + 6f, y + 20f * k); lineTo(m.x + 6f, y + 40f * k)
-            lineTo(m.x - 6f, y + 40f * k); lineTo(m.x - 6f, y + 20f * k); lineTo(m.x - 16f, y + 20f * k); close()
+            moveTo(m.x, y); lineTo(m.x + 24f, y + 30f * k); lineTo(m.x + 7f, y + 30f * k); lineTo(m.x + 7f, y + 68f * k)
+            lineTo(m.x - 7f, y + 68f * k); lineTo(m.x - 7f, y + 30f * k); lineTo(m.x - 24f, y + 30f * k); close()
         }
-        mp.color = if (m.bull) 0xFF00E5FF.toInt() else 0xFFE040FB.toInt()
-        mp.style = if (m.solid) Paint.Style.FILL else Paint.Style.STROKE; mp.strokeWidth = 4f
-        c.drawPath(p, mp)
+        val col = if (m.bull) 0xFF00E5FF.toInt() else 0xFFE040FB.toInt()
+        mp.style = Paint.Style.STROKE; mp.strokeWidth = 9f; mp.color = Color.BLACK; c.drawPath(p, mp)
+        mp.style = Paint.Style.FILL; mp.color = if (m.solid) col else Color.BLACK; c.drawPath(p, mp)
+        mp.style = Paint.Style.STROKE; mp.strokeWidth = 4f; mp.color = col; c.drawPath(p, mp)
     }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeWidth = 3f; style = Paint.Style.STROKE; pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
@@ -742,7 +743,7 @@ class CaptureService : Service() {
     private var lastSave = 0L
     private var bar: View? = null
     private var marks: List<Mark> = emptyList(); private var showArrows = true
-    private var showAll = true; private var showZones = true; private var showDash = true
+    private var showAll = true; private var showZones = true; private var showDash = true; @Volatile private var fullDash = false
     private var lastItems: List<Item> = emptyList(); private var lastBoxes: List<Box> = emptyList()
     private var lastDash: Dash? = null; private var lastClip: RectF? = null; private var lastStatus = ""
 
@@ -833,55 +834,88 @@ class CaptureService : Service() {
         main.post { overlay?.marks = mk; overlay?.set(if (a) it else emptyList(), if (a && z) bx else emptyList(), if (a && d) ds else null, cl, if (a) st else "") }
     }
 
-    /** ปุ่มลอย: SMC (เปิด/ปิดทั้งหมด) · โซน · แผง ลากย้ายได้ที่แถบ ≡ */
+    /** ปุ่มลอยกลมแบบ AssistiveTouch: แตะแล้วเมนูเด้ง แตะนอกเมนูเพื่อปิด ลากได้ */
     private fun buildBar() {
         val d = resources.displayMetrics.density
         fun px(v: Int) = (v * d).toInt()
-        fun btn(t: String, on: () -> Boolean, tg: () -> Unit): TextView {
-            val tv = TextView(this)
-            tv.text = t; tv.textSize = 12f; tv.typeface = Fonts.bold(this); tv.gravity = Gravity.CENTER
-            tv.setPadding(px(6), px(7), px(6), px(7))
-            fun paint() {
-                val o = on()
-                tv.setTextColor(if (o) 0xFF00E5FF.toInt() else 0xFF64748B.toInt())
-                tv.background = CutDrawable(if (o) 0x3300E5FF else 0x22FFFFFF, 7 * d, if (o) 0xFF00E5FF.toInt() else 0, d)
-            }
-            paint()
-            tv.setOnClickListener { tg(); paint(); render() }
-            tv.layoutParams = LinearLayout.LayoutParams(px(46), -2).apply { setMargins(px(5), 0, px(5), px(5)) }
-            return tv
+        fun round(fill: Int, r: Int, stroke: Int) = GradientDrawable().apply {
+            setColor(fill); cornerRadius = r * d; setStroke(px(1), stroke)
         }
-        val col = LinearLayout(this)
-        col.orientation = LinearLayout.VERTICAL
-        col.background = CutDrawable(0xE6060C1A.toInt(), 12 * d, 0xFF7C5CFF.toInt(), 1.5f * d)
-        val grip = TextView(this)
-        grip.text = "MT5Z\n≡"; grip.textSize = 10f; grip.typeface = Fonts.bold(this); grip.setTextColor(Color.WHITE); grip.gravity = Gravity.CENTER
-        grip.setPadding(0, px(5), 0, px(4))
-        col.addView(grip)
-        col.addView(btn("SMC", { showAll }, { showAll = !showAll }))
-        col.addView(btn("ศร", { showArrows }, { showArrows = !showArrows }))
-        col.addView(btn("โซน", { showZones }, { showZones = !showZones }))
-        col.addView(btn("แผง", { showDash }, { showDash = !showDash }))
-        col.addView(btn("กรอง", { sp.getBoolean("f_arrow_htf", false) }, { sp.edit().putBoolean("f_arrow_htf", !sp.getBoolean("f_arrow_htf", false)).apply() }))
+        val root = FrameLayout(this)
+        val bubble = TextView(this).apply {
+            text = "MT5Z"; textSize = 10f; typeface = Fonts.bold(context); setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            background = round(0xB31C1C1E.toInt(), 25, 0x66FFFFFF)
+        }
+        val panel = GridLayout(this).apply {
+            columnCount = 3; visibility = View.GONE
+            setPadding(px(10), px(10), px(10), px(10))
+            background = round(0xEB1C1C1E.toInt(), 26, 0x33FFFFFF)
+        }
         val lp = WindowManager.LayoutParams(
             -2, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = 0; lp.y = (H * 0.30f).toInt()
+        lp.x = px(4); lp.y = (H * 0.30f).toInt()
+        var homeX = lp.x; var homeY = lp.y
+        fun move() { try { wm.updateViewLayout(root, lp) } catch (_: Throwable) { } }
+        fun open(show: Boolean) {
+            if (show == (panel.visibility == View.VISIBLE)) return
+            panel.visibility = if (show) View.VISIBLE else View.GONE
+            bubble.visibility = if (show) View.GONE else View.VISIBLE
+            if (show) {
+                homeX = lp.x; homeY = lp.y
+                lp.x = ((W - px(212)) / 2); lp.y = minOf(lp.y, H - px(240))
+                panel.alpha = 0f; panel.scaleX = 0.7f; panel.scaleY = 0.7f
+                panel.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160).start()
+            } else { lp.x = homeX; lp.y = homeY }
+            move()
+        }
+        fun tile(icon: String, name: String, on: () -> Boolean, tg: () -> Unit) {
+            val tv = TextView(this).apply {
+                textSize = 11f; typeface = Fonts.bold(context); gravity = Gravity.CENTER; setLineSpacing(0f, 1.15f)
+                text = icon + "\n" + name
+            }
+            fun paint() {
+                val o = on()
+                tv.setTextColor(if (o) Color.WHITE else 0xFF8E8E93.toInt())
+                tv.background = round(if (o) 0xFF0A84FF.toInt() else 0xFF2C2C2E.toInt(), 16, 0)
+            }
+            paint()
+            tv.setOnClickListener { tg(); paint(); render() }
+            panel.addView(tv, GridLayout.LayoutParams().apply {
+                width = px(58); height = px(58); setMargins(px(4), px(4), px(4), px(4))
+            })
+        }
+        tile("◉", "SMC", { showAll }, { showAll = !showAll })
+        tile("▲", "ลูกศร", { showArrows }, { showArrows = !showArrows })
+        tile("▦", "โซน", { showZones }, { showZones = !showZones })
+        tile("☰", "แผง", { showDash }, {
+            // ย่อ -> เต็ม -> ปิด
+            if (!showDash) { showDash = true; fullDash = false } else if (!fullDash) fullDash = true else showDash = false
+            drawn = false
+        })
+        tile("⚑", "กรอง TF", { sp.getBoolean("f_arrow_htf", false) }, { sp.edit().putBoolean("f_arrow_htf", !sp.getBoolean("f_arrow_htf", false)).apply() })
+        tile("✕", "ปิดเมนู", { false }, { open(false) })
+
         var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
-        grip.setOnTouchListener { _, e ->
+        bubble.setOnTouchListener { _, e ->
+            val dragged = Math.hypot((e.rawX - sx).toDouble(), (e.rawY - sy).toDouble()) > 10 * d
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y }
-                MotionEvent.ACTION_MOVE -> {
-                    lp.x = ox + (e.rawX - sx).toInt(); lp.y = oy + (e.rawY - sy).toInt()
-                    try { wm.updateViewLayout(col, lp) } catch (_: Throwable) { }
+                MotionEvent.ACTION_MOVE -> if (dragged) { lp.x = ox + (e.rawX - sx).toInt(); lp.y = oy + (e.rawY - sy).toInt(); move() }
+                MotionEvent.ACTION_UP -> if (!dragged) open(true) else {
+                    lp.x = if (lp.x + px(25) < W / 2) px(4) else W - px(54); move()   // ดูดเข้าขอบจอ
                 }
             }
             true
         }
-        wm.addView(col, lp); bar = col
+        root.setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE) open(false); false }
+        root.addView(bubble, FrameLayout.LayoutParams(px(50), px(50)))
+        root.addView(panel, FrameLayout.LayoutParams(-2, -2))
+        wm.addView(root, lp); bar = root
     }
 
     private fun blindOn() = sp.getBoolean("f_blind", false)
@@ -907,7 +941,7 @@ class CaptureService : Service() {
         } catch (e: Throwable) { }
     }
 
-    private val memFile by lazy { java.io.File(filesDir, "memory.csv") }
+    private val memFile by lazy { java.io.File(filesDir, "memory2.csv") }
 
     private fun saveMem() {
         try {
@@ -947,7 +981,7 @@ class CaptureService : Service() {
         return if (t == 0L) 1.0 else d.toDouble() / t
     }
 
-    private val dashLines = 24
+    private var dashLines = 7
     private fun dashW() = W * 0.40f
     private fun dashH() = dashLines * 34f + 24f
 
@@ -964,7 +998,7 @@ class CaptureService : Service() {
         } else {
             val full = toBitmap(img)
             val ct = (H * top).toInt(); val cb = (H * bottom).toInt(); val ax = (W * axisX).toInt()
-            val dx1 = ax - 8; val dx0 = (dx1 - dashW()).toInt()
+            val dx1 = ax - (W * 0.07f).toInt(); val dx0 = (dx1 - dashW()).toInt()
             val sig = Vision.signature(Bitmap.createBitmap(full, 0, ct, ax, cb - ct), dx0, 8, dx1, 8 + dashH().toInt(), blindRect(ct))
             val prev = lastSig
             // เพิ่งวาดเสร็จ: ใช้จอที่มีโอเวอร์เลย์แล้วเป็นตัวเทียบใหม่
@@ -989,7 +1023,8 @@ class CaptureService : Service() {
 
         val cs = Vision.candles(chart, blindRect(ct))
         if (cs.size < 2 * swing + 6) { show("SMC: พบแท่งเทียน ${cs.size} (ปรับพื้นที่/สี/ซูมให้เห็นแท่งชัด)"); stable = 0; return }
-        val axis = Vision.axis(strip, ct)
+        val axL = maxOf(0, ax - (W * 0.06f).toInt())   // เผื่อซ้าย กันเลขหลักแรกโดนตัด
+        val axis = Vision.axis(Bitmap.createBitmap(full, axL, ct, W - axL, cb - ct), ct)
         if (axis == null) { show("SMC: อ่านแกนราคาไม่ได้ (ลองลดค่า axisX)"); stable = 0; return }
 
         val nw = cs.map { c ->
@@ -1031,7 +1066,7 @@ class CaptureService : Service() {
         val htfName = sp.getString("htf_name", "H1") ?: "H1"
         val gray2 = 0xFF9CA3AF.toInt()
         val items = ArrayList<Item>()
-        for (sg in sigs) {
+        for (sg in sigs.filter { it.type != "CISD" }.takeLast(2) + sigs.filter { it.type == "CISD" }.takeLast(2)) {
             val aligned = htf == 0 || sg.bull == (htf > 0)
             val col = if (!aligned) gray2 else when (sg.type) { "MSS" -> pal[4]; "CISD" -> pal[5]; else -> pal[6] }
             items.add(Item(xOf(sg.from), xOf(sg.to), yOf(sg.level),
@@ -1173,7 +1208,7 @@ class CaptureService : Service() {
             if (sp.getBoolean("f_alert", true)) alert("MT5Z: " + (if (a.bull) "▲ BUY" else "▼ SELL") + (if (a.cisd) " · CISD" else " · รีเจค"),
                 "Entry " + f(a.bar.c) + " · SL " + f(a.sl) + " · TP " + f(a.tp))
         }
-        marks = Arrows.list.mapNotNull { a ->
+        marks = Arrows.list.takeLast(4).mapNotNull { a ->
             val i = Arrows.find(bars, a.bar, tol)
             if (i < off || i >= off + n) null else Mark(xOf(i), yOf(if (a.bull) a.bar.l else a.bar.h), a.bull, a.cisd)
         }
@@ -1191,8 +1226,21 @@ class CaptureService : Service() {
             lines.add("สถานะ  " + when (last1.result) { 1 -> "TP ✔"; -1 -> "SL ✖"; else -> "รอผล" } to amber)
         }
         lines.add("วันนี้  ชนะ " + sp.getInt("ar_win", 0) + " · แพ้ " + sp.getInt("ar_loss", 0) to gray)
-        val dx = ax - 8f - dashW()
-        val dash = if (fDash) Dash(dx, ct + 8f, dashW(), lines) else null
+        val dx = ax - W * 0.07f - dashW()
+        val small = ArrayList<Pair<String, Int>>()
+        small.add(lines[0])
+        small.add("ราคา " + f(price) to gray)
+        if (last1 == null) small.add("รอสัญญาณลูกศร…" to gray)
+        else {
+            val c1 = if (last1.bull) cyan else pink
+            small.add((if (last1.bull) "▲ BUY" else "▼ SELL") + (if (last1.cisd) " · CISD · " else " · รีเจค · ") + last1.zone to c1)
+            small.add("Entry " + f(last1.bar.c) to c1)
+            small.add("SL " + f(last1.sl) + "  TP " + f(last1.tp) to gray)
+            small.add(when (last1.result) { 1 -> "TP ✔"; -1 -> "SL ✖"; else -> "รอผล" } + " · ชนะ " + sp.getInt("ar_win", 0) + " แพ้ " + sp.getInt("ar_loss", 0) to amber)
+        }
+        val shown = if (fullDash) lines else small
+        dashLines = shown.size
+        val dash = if (fDash) Dash(dx, ct + 8f, dashW(), shown) else null
         val clipR = RectF(0f, ct.toFloat(), rightX, cb.toFloat())
         if (sp.getBoolean("f_alert", true)) {
             val newest = all.lastOrNull { it.to >= bars.size - 4 }
@@ -1225,7 +1273,7 @@ class CaptureService : Service() {
         firstRun = false
         val ta = (sp.getFloat("th_alpha", .14f) * 255).toInt(); val ts = sp.getFloat("th_scale", 1f)
         main.post { overlay?.setTheme(ta, ts) }
-        show(items, boxes + blindBox(), dash, clipR, "SMC: ${cs.size} แท่ง · ${zs.size} โซน · ${sigs.size} สัญญาณ")
+        show(items, boxes + blindBox(), dash, clipR, "")
         drawn = true; stable = 0; drawnAt = SystemClock.elapsedRealtime()
         if (drawnAt - lastSave > 15000) { saveMem(); lastSave = drawnAt }
     }
@@ -1982,7 +2030,7 @@ class MainActivity : ComponentActivity() {
         for (v in listOf(0, 10, 20, 30, 60)) rr.addView(chip(if (v == 0) "ปิด" else "$v วิ") { sp.edit().putInt("refresh", v).apply(); rfRefresh() })
         s4.addView(rr, lp(8))
         s4.addView(chip("ล้างความจำโซน") {
-            try { java.io.File(filesDir, "memory.csv").delete() } catch (e: Throwable) { }
+            try { java.io.File(filesDir, "memory2.csv").delete() } catch (e: Throwable) { }
             Toast.makeText(this, "ล้างแล้ว (หยุดแล้วเริ่มใหม่เพื่อใช้ค่าว่าง)", Toast.LENGTH_SHORT).show()
         }, lp(0))
 
@@ -2111,7 +2159,7 @@ class MainActivity : ComponentActivity() {
         val htfTxt = if (htf == 0) "OFF" else (sp.getString("htf_name", "H1") ?: "H1") + (if (htf > 0) " ▲" else " ▼")
         var mem = 0
         try {
-            val f = java.io.File(filesDir, "memory.csv")
+            val f = java.io.File(filesDir, "memory2.csv")
             if (f.exists()) mem = f.readLines().size
         } catch (e: Throwable) { }
         return listOf(
