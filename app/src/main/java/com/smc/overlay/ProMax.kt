@@ -1,0 +1,99 @@
+package com.smc.overlay
+
+/** ลำดับเข้าเทรด SMC Pro Max: โครงสร้าง -> โซน -> กวาด+รีเจค -> CISD -> รีเทส */
+data class Setup(
+    val bull: Boolean, val step: Int, val sweepAt: Int, val entryAt: Int,
+    val entry: Double, val sl: Double, val tp1: Double, val tp2: Double, val state: String,
+    val level: Double = 0.0, val wick: Double = 0.0,   // ระดับที่โดนกวาด และปลายไส้ที่กวาด
+    val mss: Double = 0.0, val cut: Double = 0.0,      // MSS ที่ต้องผ่าน และระดับที่ปิดหลุดแล้วโดด
+    val exitAt: Int = -1, val exit: Double = 0.0
+)
+
+object ProMax {
+    private const val SPREAD = 0.30   // ดอลลาร์ เผื่อ spread ที่จุด SL
+    private const val BE = 5.0        // กันหน้าทุนเมื่อกำไรเกินค่านี้ (500 จุด แบบ 2 ทศนิยม)
+
+    fun find(bars: List<Bar>, sigs: List<Signal>, zones: List<Zone>, htf: Int, hi: Double, lo: Double): Setup? {
+        val a = side(bars, sigs, zones, true, htf, hi, lo)
+        val b = side(bars, sigs, zones, false, htf, hi, lo)
+        return listOfNotNull(a, b).filter { htf == 0 || it.bull == (htf > 0) }.maxByOrNull { it.sweepAt }
+    }
+
+    private fun side(bars: List<Bar>, sigs: List<Signal>, zones: List<Zone>, bull: Boolean, htf: Int, hi: Double, lo: Double): Setup? {
+        val m = bars.size - 1          // แท่งสุดท้ายยังไม่ปิด
+        val d = if (bull) 1.0 else -1.0
+        fun far(b: Bar) = if (bull) b.l else b.h      // ฝั่งที่ถูกกวาด
+        fun pivot(p: Int, k: Int) = p >= k && p + k < m &&
+            (1..k).all { (far(bars[p - it]) - far(bars[p])) * d > 0 && (far(bars[p + it]) - far(bars[p])) * d > 0 }
+
+        var level = Double.NaN
+        var s = -1
+        var from = -1
+        var swept = 0.0
+        var levelAt = -1
+        for (i in 0 until m) {
+            if (pivot(i - 3, 3)) { level = far(bars[i - 3]); levelAt = i - 3 }
+            if (level.isNaN() || (far(bars[i]) - level) * d >= 0) continue
+            if ((bars[i].c - level) * d > 0) { s = i; swept = level; from = levelAt }    // ไส้ทะลุแล้วปิดกลับ = กวาด + รีเจค
+            level = Double.NaN
+        }
+        if (s < 0 || m - s > 60) return null
+
+        val ext = far(bars[s])
+        val trendOk = htf != 0 && bull == (htf > 0)   // ข้อ 1: โครงสร้างจาก HTF
+        val inZone = zones.any {
+            it.kind != "FVG" && it.bull == bull && it.from < s && bars[s].l <= it.top && bars[s].h >= it.bottom
+        }
+        val sl = ext - d * SPREAD
+        fun hit(b: Bar, v: Double) = (far(b) - v) * d <= 0
+        fun wait(step: Int, t: String) = Setup(bull, step, s, -1, 0.0, sl, 0.0, 0.0, t, swept, ext)
+
+        if (!trendOk) return wait(0, "รอ BOS/MSS ให้ตรงทิศ")
+        if (!inZone) return wait(1, "กวาดนอกโซน OB/DZ/SZ")
+        val cisd = sigs.firstOrNull { it.type == "CISD" && it.bull == bull && it.to > s && it.to <= s + 15 }
+            ?: return wait(2, "กวาดแล้ว รอ CISD")
+        var e = -1
+        for (p in cisd.to + 1 until m - 1) {
+            if (pivot(p, 1) && (far(bars[p]) - ext) * d > 0) { e = p + 1; break }
+        }
+        if ((s + 1..(if (e < 0) m else e)).any { hit(bars[it], sl) }) return null   // โซนเสียก่อนได้เข้า
+        if (e < 0) return wait(3, if (bull) "รอรีเทส ยกโลว์" else "รอรีเทส กดไฮ")
+
+        val entry = bars[e].c
+        val prev = bars.subList(maxOf(0, s - 40), s + 1)
+        val near = if (bull) prev.maxOf { it.h } else prev.minOf { it.l }
+        val major = if (bull) hi else lo                       // ไฮ/โลว์เดิมของ HTF
+        val tp1 = if ((major - entry) * d > 0) major else near   // TP1 โซนไฮ/โลว์เดิม
+        if ((tp1 - entry) * d <= 0) return null
+        val arrow = sl + d * (hi - lo)                           // TP2 ปลายลูกศร: ระยะสวิง HTF วัดจากจุด SL
+        val tp2 = if ((arrow - tp1) * d > 0) arrow else tp1
+
+        // ข้อ 8: MSS ผ่านได้ถือ ผ่านไม่ได้ (ปิดหลุดจุดรีเทสก่อน) โดด
+        val mss = bars.subList(s, e + 1).let { r -> if (bull) r.maxOf { it.h } else r.minOf { it.l } }
+        val cut = far(bars[e - 1])
+        var passed = false
+        var exitAt = -1
+        var exit = 0.0
+        var state = "ถือ"
+        var safe = false
+        var got1 = false
+        var retested = false       // ข้อ 10: ต้องมีรีเทสหลังเข้าก่อนกันหน้าทุน
+        for (i in e + 1..m) {
+            val b = bars[i]
+            val best = if (bull) b.h else b.l
+            val stop = if (safe) entry else sl
+            if (hit(b, stop)) {
+                state = if (got1) "โดด: จบหลัง TP1" else if (safe) "โดด: ที่ทุน" else "โดด: แตะ SL"
+                exitAt = i; exit = stop; break
+            }
+            if (i < m && (b.c - mss) * d > 0) passed = true
+            if (i < m && !passed && (b.c - cut) * d < 0) { state = "โดด: MSS ไม่ผ่าน"; exitAt = i; exit = b.c; break }
+            if ((best - tp2) * d >= 0) { state = "ถึง TP2"; break }
+            if ((best - tp1) * d >= 0) got1 = true
+            if (i < m && i - 1 > e && pivot(i - 1, 1)) retested = true
+            if (retested && (best - entry) * d >= BE) safe = true
+            state = if (got1) "ถึง TP1 ถือต่อ" else if (safe) "เลื่อน SL มาที่ทุน" else if (passed) "MSS ผ่าน ถือ" else "รอผ่าน MSS"
+        }
+        return Setup(bull, 4, s, e, entry, sl, tp1, tp2, state, swept, ext, mss, cut, exitAt, exit)
+    }
+}
