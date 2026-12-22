@@ -627,6 +627,21 @@ class OverlayView(ctx: Context) : View(ctx) {
     private var dash: Dash? = null
     private var clip: RectF? = null
     private var status = "SMC: เริ่มทำงาน…"
+    var marks: List<Mark> = emptyList()
+    private val face = Fonts.bold(ctx)
+    private val mp = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun arrow(c: Canvas, m: Mark) {
+        val k = if (m.bull) 1f else -1f
+        val y = m.y + 10f * k
+        val p = Path().apply {
+            moveTo(m.x, y); lineTo(m.x + 16f, y + 20f * k); lineTo(m.x + 6f, y + 20f * k); lineTo(m.x + 6f, y + 40f * k)
+            lineTo(m.x - 6f, y + 40f * k); lineTo(m.x - 6f, y + 20f * k); lineTo(m.x - 16f, y + 20f * k); close()
+        }
+        mp.color = if (m.bull) 0xFF00E5FF.toInt() else 0xFFE040FB.toInt()
+        mp.style = if (m.solid) Paint.Style.FILL else Paint.Style.STROKE; mp.strokeWidth = 4f
+        c.drawPath(p, mp)
+    }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeWidth = 3f; style = Paint.Style.STROKE; pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
     }
@@ -672,20 +687,26 @@ class OverlayView(ctx: Context) : View(ctx) {
             val tw = txt.measureText(it.label)
             c.drawText(it.label, (it.x1 + it.x2) / 2 - tw / 2, it.y - 12, txt)
         }
+        for (m in marks) arrow(c, m)
         if (cl != null) c.restore()
         val d = dash
         if (d != null) {
-            val h = d.lines.size * 38f + 16f
-            c.drawRoundRect(d.x, d.y, d.x + d.w, d.y + h, 18f, 18f, dbg)
+            val h = d.lines.size * 34f + 24f
             val acc = d.lines.firstOrNull()?.second ?: Color.WHITE
-            dedge.color = acc; dacc.color = acc
-            c.drawRoundRect(d.x, d.y, d.x + d.w, d.y + h, 18f, 18f, dedge)
-            c.drawRoundRect(d.x + 7f, d.y + 14f, d.x + 13f, d.y + h - 14f, 3f, 3f, dacc)
+            val panel = CutDrawable(0xE6060C1A.toInt(), 26f, 0xFF00E5FF.toInt(), 2.5f)
+            panel.setBounds(d.x.toInt(), d.y.toInt(), (d.x + d.w).toInt(), (d.y + h).toInt()); panel.draw(c)
+            dacc.color = (acc and 0x00FFFFFF) or 0x38000000
+            c.drawRect(d.x + 30f, d.y + 6f, d.x + d.w - 8f, d.y + 46f, dacc)
+            dtxt.typeface = face
             for ((i, l) in d.lines.withIndex()) {
+                val y = d.y + 38f + i * 34f
+                if (l.first == "-") { dsep.color = 0x8800E5FF.toInt(); c.drawLine(d.x + 16f, y - 9f, d.x + d.w - 16f, y - 9f, dsep); continue }
                 dtxt.color = l.second
-                dtxt.textSize = if (i == 0) 30f else 25f
-                c.drawText(l.first, d.x + 28f, d.y + 40f + i * 38f, dtxt)
-                if (i == 0) c.drawLine(d.x + 22f, d.y + 54f, d.x + d.w - 18f, d.y + 54f, dsep)
+                dtxt.textSize = if (i == 0) 29f else 24f
+                val room = d.w - 34f
+                val w = dtxt.measureText(l.first)
+                if (w > room) dtxt.textSize *= room / w
+                c.drawText(l.first, d.x + 18f, y, dtxt)
             }
         }
         if (status.isNotEmpty()) {
@@ -720,6 +741,7 @@ class CaptureService : Service() {
     private var drawnAt = 0L
     private var lastSave = 0L
     private var bar: View? = null
+    private var marks: List<Mark> = emptyList(); private var showArrows = true
     private var showAll = true; private var showZones = true; private var showDash = true
     private var lastItems: List<Item> = emptyList(); private var lastBoxes: List<Box> = emptyList()
     private var lastDash: Dash? = null; private var lastClip: RectF? = null; private var lastStatus = ""
@@ -796,7 +818,8 @@ class CaptureService : Service() {
         }
     }
 
-    private fun show(s: String) = show(emptyList(), emptyList(), null, null, s)
+    private fun show(s: String) = run { marks = emptyList(); showMsg(s) }
+    private fun showMsg(s: String) = show(emptyList(), emptyList(), null, null, s)
 
     private fun show(items: List<Item>, boxes: List<Box>, dash: Dash?, clip: RectF?, s: String) {
         lastItems = items; lastBoxes = boxes; lastDash = dash; lastClip = clip; lastStatus = s
@@ -806,31 +829,40 @@ class CaptureService : Service() {
     private fun render() {
         val a = showAll; val z = showZones; val d = showDash
         val it = lastItems; val bx = lastBoxes; val ds = lastDash; val cl = lastClip; val st = lastStatus
-        main.post { overlay?.set(if (a) it else emptyList(), if (a && z) bx else emptyList(), if (a && d) ds else null, cl, if (a) st else "") }
+        val mk = if (a && showArrows) marks else emptyList()
+        main.post { overlay?.marks = mk; overlay?.set(if (a) it else emptyList(), if (a && z) bx else emptyList(), if (a && d) ds else null, cl, if (a) st else "") }
     }
 
     /** ปุ่มลอย: SMC (เปิด/ปิดทั้งหมด) · โซน · แผง ลากย้ายได้ที่แถบ ≡ */
     private fun buildBar() {
         val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
         fun btn(t: String, on: () -> Boolean, tg: () -> Unit): TextView {
             val tv = TextView(this)
-            tv.text = t; tv.textSize = 11f; tv.setTextColor(Color.WHITE); tv.typeface = Typeface.DEFAULT_BOLD
-            tv.gravity = Gravity.CENTER
-            tv.setPadding((9 * d).toInt(), (7 * d).toInt(), (9 * d).toInt(), (7 * d).toInt())
-            tv.alpha = if (on()) 1f else 0.35f
-            tv.setOnClickListener { tg(); tv.alpha = if (on()) 1f else 0.35f; render() }
+            tv.text = t; tv.textSize = 12f; tv.typeface = Fonts.bold(this); tv.gravity = Gravity.CENTER
+            tv.setPadding(px(6), px(7), px(6), px(7))
+            fun paint() {
+                val o = on()
+                tv.setTextColor(if (o) 0xFF00E5FF.toInt() else 0xFF64748B.toInt())
+                tv.background = CutDrawable(if (o) 0x3300E5FF else 0x22FFFFFF, 7 * d, if (o) 0xFF00E5FF.toInt() else 0, d)
+            }
+            paint()
+            tv.setOnClickListener { tg(); paint(); render() }
+            tv.layoutParams = LinearLayout.LayoutParams(px(46), -2).apply { setMargins(px(5), 0, px(5), px(5)) }
             return tv
         }
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.background = GradientDrawable().apply { setColor(0xD9141A22.toInt()); cornerRadius = 14 * d }
+        col.background = CutDrawable(0xE6060C1A.toInt(), 12 * d, 0xFF7C5CFF.toInt(), 1.5f * d)
         val grip = TextView(this)
-        grip.text = "≡"; grip.textSize = 16f; grip.setTextColor(0xFF9AA5B4.toInt()); grip.gravity = Gravity.CENTER
-        grip.setPadding(0, (3 * d).toInt(), 0, (1 * d).toInt())
+        grip.text = "MT5Z\n≡"; grip.textSize = 10f; grip.typeface = Fonts.bold(this); grip.setTextColor(Color.WHITE); grip.gravity = Gravity.CENTER
+        grip.setPadding(0, px(5), 0, px(4))
         col.addView(grip)
         col.addView(btn("SMC", { showAll }, { showAll = !showAll }))
+        col.addView(btn("ศร", { showArrows }, { showArrows = !showArrows }))
         col.addView(btn("โซน", { showZones }, { showZones = !showZones }))
         col.addView(btn("แผง", { showDash }, { showDash = !showDash }))
+        col.addView(btn("กรอง", { sp.getBoolean("f_arrow_htf", false) }, { sp.edit().putBoolean("f_arrow_htf", !sp.getBoolean("f_arrow_htf", false)).apply() }))
         val lp = WindowManager.LayoutParams(
             -2, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -915,9 +947,9 @@ class CaptureService : Service() {
         return if (t == 0L) 1.0 else d.toDouble() / t
     }
 
-    private val dashLines = 15
+    private val dashLines = 24
     private fun dashW() = W * 0.40f
-    private fun dashH() = dashLines * 38f + 16f
+    private fun dashH() = dashLines * 34f + 24f
 
     private fun step() {
         val refSec = sp.getInt("refresh", 20)
@@ -1128,6 +1160,37 @@ class CaptureService : Service() {
             }
         }
         lines.add("ประวัติ " + bars.size + " แท่ง · แกน ±" + String.format(java.util.Locale.US, "%.1f", axis.err) + "px" to gray)
+        // ---- ลูกศรสัญญาณ ----
+        val tol = 4.0 * Math.abs(axis.a)
+        val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+        if (sp.getString("ar_day", "") != day) sp.edit().putString("ar_day", day).putInt("ar_win", 0).putInt("ar_loss", 0).apply()
+        for (a in Arrows.settle(bars, tol)) {
+            val k = if (a.result > 0) "ar_win" else "ar_loss"
+            sp.edit().putInt(k, sp.getInt(k, 0) + 1).apply()
+        }
+        val filterOn = sp.getBoolean("f_arrow_htf", false)
+        for (a in Arrows.scan(bars, zs, all, if (filterOn) htf else 0, (inf.hi - inf.lo) * 0.02, tol)) {
+            if (sp.getBoolean("f_alert", true)) alert("MT5Z: " + (if (a.bull) "▲ BUY" else "▼ SELL") + (if (a.cisd) " · CISD" else " · รีเจค"),
+                "Entry " + f(a.bar.c) + " · SL " + f(a.sl) + " · TP " + f(a.tp))
+        }
+        marks = Arrows.list.mapNotNull { a ->
+            val i = Arrows.find(bars, a.bar, tol)
+            if (i < off || i >= off + n) null else Mark(xOf(i), yOf(if (a.bull) a.bar.l else a.bar.h), a.bull, a.cisd)
+        }
+        val cyan = 0xFF00E5FF.toInt(); val pink = 0xFFE040FB.toInt()
+        lines.add("-" to gray)
+        val last1 = Arrows.list.lastOrNull()
+        if (last1 == null) lines.add("รอสัญญาณลูกศร…" to gray)
+        else {
+            val c1 = if (last1.bull) cyan else pink
+            lines.add((if (last1.bull) "▲ BUY" else "▼ SELL") + (if (last1.cisd) " · CISD" else " · รีเจค") to c1)
+            lines.add("โซน  " + last1.zone + (if (last1.bull) " ขาขึ้น" else " ขาลง") to gray)
+            lines.add("Entry  " + f(last1.bar.c) to c1)
+            lines.add("SL  " + f(last1.sl) to pink)
+            lines.add("TP  " + f(last1.tp) + "  (1:2)" to cyan)
+            lines.add("สถานะ  " + when (last1.result) { 1 -> "TP ✔"; -1 -> "SL ✖"; else -> "รอผล" } to amber)
+        }
+        lines.add("วันนี้  ชนะ " + sp.getInt("ar_win", 0) + " · แพ้ " + sp.getInt("ar_loss", 0) to gray)
         val dx = ax - 8f - dashW()
         val dash = if (fDash) Dash(dx, ct + 8f, dashW(), lines) else null
         val clipR = RectF(0f, ct.toFloat(), rightX, cb.toFloat())
