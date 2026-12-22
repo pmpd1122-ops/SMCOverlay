@@ -8,7 +8,8 @@ data class Setup(
     val mss: Double = 0.0, val cut: Double = 0.0,      // MSS ที่ต้องผ่าน และระดับที่ปิดหลุดแล้วโดด
     val exitAt: Int = -1, val exit: Double = 0.0,
     val adds: List<Pair<Int, Double>> = emptyList(), // จุดเติม 2,3,4 (แท่ง, ราคา)
-    val passed: Boolean = false
+    val passed: Boolean = false,
+    val zone: Boolean = true                    // false = กวาด+รีเจคแรง แต่อยู่นอกโซน HTF
 )
 
 object ProMax {
@@ -32,29 +33,41 @@ object ProMax {
         fun inZone(i: Int) = zones.any {
             it.kind != "FVG" && it.bull == bull && it.from < i && bars[i].l <= it.top && bars[i].h >= it.bottom
         }
-        var level = Double.NaN
-        var c = -1                  // กวาดล่าสุด (ในหรือนอกโซน)
-        var cLevel = 0.0
-        var s = -1                  // กวาดล่าสุดที่อยู่ในโซน
-        var swept = 0.0
-        for (i in 0 until m) {
-            if (pivot(i - 3, 3)) { level = far(bars[i - 3]) }
-            // ไส้ถัดมาภายใน 5 แท่งที่ไปไกลกว่าเดิมแล้วปิดกลับ = ใช้ไส้นั้นแทน
-            if (c >= 0 && i - c <= 5 && (far(bars[i]) - far(bars[c])) * d < 0 && (bars[i].c - cLevel) * d > 0) {
-                c = i
-                if (inZone(i)) { s = i; swept = cLevel }
-            }
-            if (level.isNaN() || (far(bars[i]) - level) * d >= 0) continue
-            if ((bars[i].c - level) * d > 0) {       // ไส้ทะลุแล้วปิดกลับ = กวาด + รีเจค
-                c = i; cLevel = level
-                if (inZone(i)) { s = i; swept = level }
-            }
-            level = Double.NaN
+        // รีเจคจริง: ไส้ฝั่งกวาด >= 40% ของแท่ง และปิดเกินครึ่งแท่งกลับมา
+        fun reject(i: Int): Boolean {
+            val x = bars[i]
+            val range = x.h - x.l
+            if (range <= 0.0) return false
+            val tail = if (bull) minOf(x.o, x.c) - x.l else x.h - maxOf(x.o, x.c)
+            return tail >= range * 0.4 && (x.c - (x.h + x.l) / 2) * d > 0
         }
+        val levels = ArrayList<Pair<Int, Double>>()   // LQ ที่ยังไม่โดนกวาด (ทุกสวิง ไม่ใช่แค่อันล่าสุด)
+        var c = -1; var cLevel = 0.0      // กวาดล่าสุดที่ปิดกลับ (แรงหรือไม่ก็ได้)
+        var z = -1; var zLevel = 0.0      // รีเจคจริง ในโซน HTF
+        var o = -1; var oLevel = 0.0      // รีเจคจริง นอกโซน
+        fun take(i: Int, lv: Double) {
+            c = i; cLevel = lv
+            if (!reject(i)) return
+            if (inZone(i)) { z = i; zLevel = lv } else { o = i; oLevel = lv }
+        }
+        for (i in 0 until m) {
+            if (pivot(i - 3, 3)) levels.add((i - 3) to far(bars[i - 3]))
+            levels.removeAll { i - it.first > 120 }
+            val hit = levels.filter { (far(bars[i]) - it.second) * d < 0 }
+            val back = hit.filter { (bars[i].c - it.second) * d > 0 }
+            if (back.isNotEmpty()) take(i, if (bull) back.minOf { it.second } else back.maxOf { it.second })
+            // ไส้ถัดมาภายใน 5 แท่งที่ไปไกลกว่าเดิมแล้วปิดกลับ = ใช้ไส้นั้นแทน
+            else if (c >= 0 && i - c <= 5 && (far(bars[i]) - far(bars[c])) * d < 0 && (bars[i].c - cLevel) * d > 0) take(i, cLevel)
+            levels.removeAll(hit.toSet())
+        }
+        // จุดในโซนมาก่อน จุดนอกโซนแทนได้เมื่อจุดในโซนห่างเกิน 20 แท่ง
+        val useZone = z >= 0 && m - z <= 60 && (o < 0 || o - z <= 20)
+        val s = if (useZone) z else o
+        val swept = if (useZone) zLevel else oLevel
         if (s < 0 || m - s > 60) {
             if (c < 0 || m - c > 60) return null
             val w = far(bars[c])
-            return Setup(bull, 1, c, -1, 0.0, w - d * SPREAD, 0.0, 0.0, "กวาดนอกโซน OB/DZ/SZ", cLevel, w)
+            return Setup(bull, 1, c, -1, 0.0, w - d * SPREAD, 0.0, 0.0, "กวาดแล้วแต่รีเจคไม่แรง", cLevel, w)
         }
 
         val ext = far(bars[s])
@@ -73,6 +86,7 @@ object ProMax {
         val major = if (bull) hi else lo                       // ไฮ/โลว์เดิมของ HTF
         var tp1 = if ((major - entry) * d > 0) major else near   // TP1 โซนไฮ/โลว์เดิม
         if ((tp1 - entry) * d <= 0) tp1 = entry + d * Math.abs(entry - sl) * 2
+        if ((tp1 - entry) * d < Math.abs(entry - sl)) tp1 = entry + d * Math.abs(entry - sl) * 1.5   // TP1 ใกล้กว่า 1R = ขยับเป็น 1.5R
         val arrow = sl + d * (hi - lo)                           // TP2 เต็มสวิง HTF
         val tp2 = if ((arrow - tp1) * d > 0) arrow else tp1
 
@@ -115,6 +129,6 @@ object ProMax {
             if (retested && (best - entry) * d >= BE) safe = true
             state = if (got1) "ถึง TP1 ถือต่อ" else if (safe) "เลื่อน SL มาที่ทุน" else if (passed) "MSS ผ่าน ถือยาว" else "รอผ่าน MSS"
         }
-        return Setup(bull, 4, s, e, entry, sl, tp1, tp2, state, swept, ext, mss, cut, exitAt, exit, adds, passed)
+        return Setup(bull, 4, s, e, entry, sl, tp1, tp2, state, swept, ext, mss, cut, exitAt, exit, adds, passed, useZone)
     }
 }

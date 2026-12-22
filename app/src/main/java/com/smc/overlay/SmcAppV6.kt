@@ -1287,7 +1287,7 @@ class CaptureService : Service() {
         if (pm == null) { if (parent != null) pmLines.add("รอราคากวาด $$$ ในโซน " + htfName to gray) }
         else {
             val col = if (pm.bull) cyan else pink
-            pmLines.add((if (pm.bull) "▲ BUY " else "▼ SELL ") + (if (pm.step == 4) "สับ · " else "รอ · ") + pm.state to col)
+            pmLines.add((if (pm.bull) "▲ BUY " else "▼ SELL ") + (if (pm.step == 4) (if (pm.zone) "สับ · " else "สับ LQ (นอกโซน) · ") else "รอ · ") + pm.state to col)
             if (pm.step == 4) {
                 pmLines.add("สับ " + f(pm.entry) + pm.adds.mapIndexed { k, a -> " · เติม" + (k + 2) + " " + f(a.second) }.joinToString("") + " · SL " + f(pm.sl) to col)
                 pmLines.add("TP1 " + f(pm.tp1) + " · TP2 " + f(pm.tp2) to gray)
@@ -1295,7 +1295,7 @@ class CaptureService : Service() {
             }
         }
         marks = if (pm == null || pm.step != 4) emptyList() else
-            (listOf(pm.entryAt to "สับ") + pm.adds.mapIndexed { k, a -> a.first to "เติม" + (k + 2) }).filter { it.first >= 0 && it.first >= off && it.first < off + n }
+            (listOf(pm.entryAt to (if (pm.zone) "สับ" else "สับLQ")) + pm.adds.mapIndexed { k, a -> a.first to "เติม" + (k + 2) }).filter { it.first >= 0 && it.first >= off && it.first < off + n }
                 .map { Mark(xOf(it.first), yOf(if (pm.bull) bars[it.first].l else bars[it.first].h), pm.bull, true,
                     it.second + (if (pm.bull) " BUY" else " SELL")) }
         // จุดที่มาเจอย้อนหลัง: ลูกศรเทา ไม่แจ้งเตือน ไม่ขึ้นแผนเข้า
@@ -1320,7 +1320,7 @@ class CaptureService : Service() {
             done -> "โดดแล้ว · รอรอบใหม่" to amber
             tp2Hit -> "ถึง TP2 · เก็บกำไร" to green
             pm.passed -> "MSS ผ่าน · ถือยาว" to green
-            fresh -> "สับ " + (if (pm.bull) "BUY" else "SELL") + " ได้เลย" to (if (pm.bull) cyan else pink)
+            fresh -> (if (pm.zone) "สับ " else "สับ LQ นอกโซน ") + (if (pm.bull) "BUY" else "SELL") to (if (pm.bull) cyan else pink)
             gain > 3.0 -> "วิ่งไปแล้ว · อย่าไล่ราคา" to amber
             else -> "รอผ่าน MSS" to (if (pm.bull) cyan else pink)
         }
@@ -1341,6 +1341,13 @@ class CaptureService : Service() {
         }
         smart.add("ราคา " + f(price) + " · " + zoneTxt to gray)
         if (ctxt != null) smart.add(ctxt to amber)
+        val open = past?.takeIf { it.exitAt < 0 && !it.state.startsWith("ถึง TP2") }
+        if (open != null) smart.add(1, "สับแล้ว (ย้อนหลัง) SL " + f(open.sl) + " · TP " + f(open.tp1) + " / " + f(open.tp2) to gray)
+        val pastItems = if (open == null) emptyList() else listOf(
+            Triple("Entry เดิม", open.entry, gray), Triple("SL", open.sl, pink),
+            Triple("TP1", open.tp1, cyan), Triple("TP2", open.tp2, cyan)
+        ).filter { yOf(it.second) > ct && yOf(it.second) < cb }
+            .map { Item(xOf(open.entryAt).coerceIn(0f, rightX * 0.8f), rightX, yOf(it.second), it.first + " " + f(it.second), it.third) }
         val full = ArrayList<Pair<String, Int>>(smart)
         full.add("-" to gray)
         full.addAll(lines.filter { it.first != ctxt && !it.first.startsWith("ราคา ") })
@@ -1399,7 +1406,7 @@ class CaptureService : Service() {
                 htfName + " " + it.kind + (if (it.kind == "DZ" || it.kind == "SZ") " " + (1 + htfZones.count { o ->
                     o.kind == it.kind && Math.abs((o.top + o.bottom) / 2 - price) < Math.abs((it.top + it.bottom) / 2 - price) }) else ""), if (it.bull) up else down)
         }
-        show(items + pmItems + pmSweep + pmEntry + pmExit, htfBoxes + boxes + blindBox(), dash, clipR, "")
+        show(items + pastItems + pmItems + pmSweep + pmEntry + pmExit, htfBoxes + boxes + blindBox(), dash, clipR, "")
         drawn = true; stable = 0; drawnAt = SystemClock.elapsedRealtime()
         if (drawnAt - lastSave > 15000) { saveMem(); lastSave = drawnAt }
     }
