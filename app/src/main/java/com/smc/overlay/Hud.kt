@@ -54,7 +54,7 @@ class HudView(ctx: Context) : View(ctx) {
         val cx = w / 2f; val cy = h / 2f
         val r = Math.min(w, h) / 2f - d(8f)
         val t = (SystemClock.uptimeMillis() - t0) / 1000f
-        val main = if (online) 0xFF22D3B6.toInt() else 0xFF3B82F6.toInt()
+        val main = if (online) 0xFF00E5FF.toInt() else 0xFF7C5CFF.toInt()
         val glow = if (online) 0x3322D3B6 else 0x223B82F6
         val spd = if (online) 1f else 0.35f
 
@@ -95,7 +95,7 @@ class HudView(ctx: Context) : View(ctx) {
         c.drawArc(rc2, (t * 90f * spd + 180f) % 360f, 28f, false, ring)
         val r3 = r * 0.58f
         val rc3 = RectF(cx - r3, cy - r3, cx + r3, cy + r3)
-        ring.color = if (online) 0xFF3B82F6.toInt() else 0xFF22D3B6.toInt()
+        ring.color = if (online) 0xFF7C5CFF.toInt() else 0xFF00E5FF.toInt()
         c.drawArc(rc3, (-t * 140f * spd) % 360f, 100f, false, ring)
 
         // ลำแสงกวาด (เฉพาะตอนทำงาน)
@@ -196,7 +196,7 @@ class ScanDialog(
     private var title: TextView? = null
     private var barW = 0
     private val GREEN = 0xFF4ADE80.toInt()
-    private val TEAL = 0xFF22D3B6.toInt()
+    private val TEAL = 0xFF00E5FF.toInt()
     private val GRAY = 0xFFB6C2D0.toInt()
 
     private fun d(v: Int) = (v * ctx.resources.displayMetrics.density).toInt()
@@ -251,7 +251,7 @@ class ScanDialog(
             background = GradientDrawable().apply { setColor(0x22FFFFFF); cornerRadius = d(3).toFloat() }
         }
         fillBar = View(ctx).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(TEAL, 0xFF3B82F6.toInt()))
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(TEAL, 0xFF7C5CFF.toInt()))
                 .apply { cornerRadius = d(3).toFloat() }
         }
         track.addView(fillBar, FrameLayout.LayoutParams(0, -1))
@@ -263,7 +263,7 @@ class ScanDialog(
         val divider = View(ctx).apply { setBackgroundColor(0x33FFFFFF) }
         col.addView(divider, LinearLayout.LayoutParams(-1, d(1)).apply { setMargins(-d(20), 0, -d(20), 0) })
         val cancel = TextView(ctx).apply {
-            text = "ยกเลิก"; textSize = 16f; setTextColor(0xFF3B82F6.toInt()); gravity = Gravity.CENTER
+            text = "ยกเลิก"; textSize = 16f; setTextColor(0xFF7C5CFF.toInt()); gravity = Gravity.CENTER
             setPadding(0, d(13), 0, d(13))
             setOnClickListener { cancelNow() }
         }

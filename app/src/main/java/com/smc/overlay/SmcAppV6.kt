@@ -1183,9 +1183,9 @@ class CaptureService : Service() {
 
 
 class MainActivity : ComponentActivity() {
-    private val BG = 0xFF0B0F14.toInt(); private val CARD = 0xFF141B24.toInt(); private val LINE = 0xFF263241.toInt()
+    private val BG = 0xFF050814.toInt(); private val CARD = 0xCC0C1628.toInt(); private val LINE = 0xFF1E4A6E.toInt()
     private val TXT = 0xFFE8EEF5.toInt(); private val MUTED = 0xFF8A97A8.toInt()
-    private val TEAL = 0xFF22D3B6.toInt(); private val BLUE = 0xFF3B82F6.toInt(); private val RED = 0xFFEF4444.toInt()
+    private val TEAL = 0xFF00E5FF.toInt(); private val BLUE = 0xFF7C5CFF.toInt(); private val RED = 0xFFFF3D71.toInt()
 
     private val ui = Handler(Looper.getMainLooper())
     private var dot: View? = null
@@ -1194,7 +1194,7 @@ class MainActivity : ComponentActivity() {
     private val seeks = ArrayList<SeekBar>()
     private var calibTv: TextView? = null
     private val DEV_NAME = "MT5Z"   // <-- ใส่ชื่อเจ้าของ/ผู้พัฒนาที่ต้องการแสดงในแอป
-    private val LINE_URL = "https://line.me/R/ti/g/XFVAfwN-Nz"
+    private val LINE_URL = Links.LINE
     private val FB_URL = "https://www.facebook.com/share/18sAoBQC3s/"
     private val pick = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) calibrateFrom(uri) }
     private val sp by lazy { getSharedPreferences("cfg", Context.MODE_PRIVATE) }
@@ -1215,6 +1215,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        if (!Auth.loggedIn(this)) { toLogin(); return }
+        Thread {
+            if (!Auth.stillValid(applicationContext)) runOnUiThread { Auth.forget(this); stopService(Intent(this, CaptureService::class.java)); toLogin() }
+        }.start()
         try {
             buildUi()
         } catch (e: Throwable) {
@@ -1227,20 +1231,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun toLogin() { startActivity(Intent(this, AuthActivity::class.java)); finish() }
+    private var meFace: ImageView? = null
+    private var meName: TextView? = null
+    private fun editProfile() { startActivity(Intent(this, AuthActivity::class.java).putExtra("edit", true)) }
+    private fun showProfile() {
+        val pic = Auth.avatar(this)
+        if (pic != null) meFace?.setImageBitmap(pic) else meFace?.setImageResource(R.drawable.mt5z_icon)
+        meName?.text = Auth.name(this)
+    }
+
     // ---------- helpers ----------
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun lp(bottom: Int = 12) = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(bottom)) }
-    private fun rounded(fill: Int, r: Int, stroke: Int = 0): GradientDrawable =
-        GradientDrawable().apply { setColor(fill); cornerRadius = dp(r).toFloat(); if (stroke != 0) setStroke(dp(1), stroke) }
+    private fun rounded(fill: Int, r: Int, stroke: Int = 0): CutDrawable =
+        CutDrawable(fill, dp(r).toFloat(), stroke, dp(1).toFloat())
     private fun label(t: String, size: Float, color: Int, bold: Boolean): TextView = TextView(this).apply {
-        text = t; textSize = size; setTextColor(color); if (bold) typeface = Typeface.DEFAULT_BOLD
+        text = t; textSize = size; setTextColor(color); typeface = if (bold) Fonts.bold(context) else Fonts.regular(context)
     }
     private fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; background = rounded(CARD, 18, LINE)
         setPadding(dp(16), dp(14), dp(16), dp(14))
     }
     private fun chip(t: String, onClick: () -> Unit): TextView = label(t, 13f, TXT, true).apply {
-        gravity = Gravity.CENTER; background = rounded(0xFF1E2833.toInt(), 12, LINE)
+        gravity = Gravity.CENTER; background = rounded(0xFF11213A.toInt(), 12, LINE)
         setPadding(dp(14), dp(8), dp(14), dp(8))
         setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(8), 0) }
@@ -1283,7 +1297,7 @@ class MainActivity : ComponentActivity() {
         val e = EditText(this)
         e.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         e.setText((if (sp.contains(key)) sp.getFloat(key, def) else def).toString())
-        e.setTextColor(TXT); e.textSize = 15f; e.background = rounded(0xFF1E2833.toInt(), 10, LINE)
+        e.setTextColor(TXT); e.textSize = 15f; e.background = rounded(0xFF11213A.toInt(), 10, LINE)
         e.setPadding(dp(12), dp(8), dp(12), dp(8))
         e.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(t: android.text.Editable?) {
@@ -1374,7 +1388,7 @@ class MainActivity : ComponentActivity() {
         val sw = Switch(this).apply {
             text = title; textSize = 14f; setTextColor(TXT); isChecked = sp.getBoolean(key, def)
             thumbTintList = ColorStateList(arrayOf(on, intArrayOf()), intArrayOf(TEAL, MUTED))
-            trackTintList = ColorStateList(arrayOf(on, intArrayOf()), intArrayOf(0x6622D3B6, 0x33FFFFFF))
+            trackTintList = ColorStateList(arrayOf(on, intArrayOf()), intArrayOf(0x6600E5FF, 0x33FFFFFF))
             setOnCheckedChangeListener { _, c -> sp.edit().putBoolean(key, c).apply() }
             setPadding(0, dp(6), 0, dp(6))
         }
@@ -1414,16 +1428,16 @@ class MainActivity : ComponentActivity() {
 
     private fun mono(t: String, size: Float, color: Int, bold: Boolean = false): TextView =
         label(t, size, color, false).apply {
-            typeface = if (bold) Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) else Typeface.MONOSPACE
+            typeface = if (bold) Fonts.bold(context) else Fonts.regular(context)
         }
 
     private fun pageBox(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(18), dp(36), dp(18), dp(24))
+        setPadding(dp(18), dp(20), dp(18), dp(24))
     }
 
     private fun pageScroll(content: LinearLayout): ScrollView = ScrollView(this).apply {
-        setBackgroundColor(BG); isVerticalScrollBarEnabled = false; addView(content)
+        isVerticalScrollBarEnabled = false; addView(content)
     }
 
     /** การ์ดที่พับเก็บได้ คืนค่า body ให้ใส่เนื้อหา */
@@ -1481,7 +1495,7 @@ class MainActivity : ComponentActivity() {
         for (p in pages) frame.addView(p, FrameLayout.LayoutParams(-1, -1))
 
         val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(0xFF0E141B.toInt()); setPadding(0, dp(6), 0, dp(8))
+            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(0xF2060B18.toInt()); setPadding(0, dp(6), 0, dp(8))
         }
         val specs = listOf("⌂" to "หน้าหลัก", "◈" to "สัญญาณ", "✎" to "สมุดเทรด", "⚙" to "ตั้งค่า")
         for (i in specs.indices) {
@@ -1495,7 +1509,7 @@ class MainActivity : ComponentActivity() {
             tabIcons.add(ic); tabNames.add(nm)
             nav.addView(tab, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
+        val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = CyberBg(resources.displayMetrics.density) }
         screen.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
         screen.addView(View(this).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, dp(1)))
         screen.addView(nav, LinearLayout.LayoutParams(-1, -2))
@@ -1538,9 +1552,25 @@ class MainActivity : ComponentActivity() {
         }
         head.addView(logo, LinearLayout.LayoutParams(dp(46), dp(46)))
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        titles.addView(mono("MT5Z", 22f, TXT, true))
-        titles.addView(mono("SMC TERMINAL · v6", 11f, TEAL, false))
-        head.addView(titles)
+        titles.addView(mono("MT5Z", 28f, TXT, true).apply { letterSpacing = 0.2f; setShadowLayer(24f, 0f, 0f, TEAL) })
+        titles.addView(mono("SMC TERMINAL · v7", 11f, TEAL, false))
+        head.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
+        val me = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setOnClickListener { editProfile() }
+        }
+        val face = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(CARD) }
+            foreground = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(2), TEAL) }
+            clipToOutline = true
+        }
+        meFace = face
+        meName = label("", 11f, TXT, true).apply { maxLines = 1; maxWidth = dp(90); ellipsize = android.text.TextUtils.TruncateAt.END }
+        me.addView(face, LinearLayout.LayoutParams(dp(46), dp(46)))
+        me.addView(meName)
+        head.addView(me)
+        showProfile()
         root.addView(head, lp(14))
 
         // HUD + ฝนตัวอักษร
@@ -1558,7 +1588,7 @@ class MainActivity : ComponentActivity() {
 
         // สถานะ + ปุ่มหลัก
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        dot = View(this).apply { background = rounded(MUTED, 6) }
+        dot = View(this).apply { background = GradientDrawable().apply { setColor(MUTED); cornerRadius = dp(6).toFloat() } }
         row.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)))
         statusTv = mono("", 12f, TXT, true).apply { setPadding(dp(10), 0, 0, 0) }
         row.addView(statusTv)
@@ -1566,7 +1596,7 @@ class MainActivity : ComponentActivity() {
 
         mainBtn = TextView(this).apply {
             gravity = Gravity.CENTER; textSize = 17f; letterSpacing = 0.1f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setTextColor(Color.WHITE)
+            typeface = Fonts.bold(context); setTextColor(Color.WHITE)
             setOnClickListener { performHapticFeedback(HapticFeedbackConstants.CONFIRM); onMain() }
         }
         root.addView(mainBtn, LinearLayout.LayoutParams(-1, dp(56)).apply { setMargins(0, 0, 0, dp(14)) })
@@ -1592,6 +1622,13 @@ class MainActivity : ComponentActivity() {
             telVals[k] = kvRow(tel, k)
         }
         root.addView(tel, lp())
+
+        val community = label("เข้าร่วม MT5Z OFFICIAL COMMUNITY", 14f, 0xFF3DDC84.toInt(), true).apply {
+            gravity = Gravity.CENTER; background = rounded(0xCC07241A.toInt(), 14, 0xFF1F8F5A.toInt())
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+            setOnClickListener { openUrl(LINE_URL) }
+        }
+        root.addView(community, lp())
 
         // ควบคุมด่วน
         val qc = card()
@@ -1631,7 +1668,7 @@ class MainActivity : ComponentActivity() {
         val plan = card()
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         sgGrade = mono("--", 32f, MUTED, true).apply {
-            gravity = Gravity.CENTER; background = rounded(0xFF1E2833.toInt(), 16, LINE)
+            gravity = Gravity.CENTER; background = rounded(0xFF11213A.toInt(), 16, LINE)
         }
         top.addView(sgGrade, LinearLayout.LayoutParams(dp(72), dp(72)))
         sgHead = label("", 15f, TXT, true).apply { setPadding(dp(14), 0, 0, 0) }
@@ -1676,7 +1713,7 @@ class MainActivity : ComponentActivity() {
             sgWhy?.text = ""
             return
         }
-        val gc = when (p.grade) { "A" -> 0xFF22D3B6.toInt(); "B" -> 0xFF60A5FA.toInt(); "C" -> 0xFFFBBF24.toInt(); else -> MUTED }
+        val gc = when (p.grade) { "A" -> 0xFF00E5FF.toInt(); "B" -> 0xFF60A5FA.toInt(); "C" -> 0xFFFBBF24.toInt(); else -> MUTED }
         sgGrade?.text = p.grade; sgGrade?.setTextColor(gc)
         sgHead?.text = (if (p.dir > 0) "ซื้อ (Buy Limit)" else "ขาย (Sell Limit)") + "\nโซน " + p.zone + " · ผ่าน " + p.score + "/" + p.max
         sgEntry?.text = p.entry; sgSl?.text = p.sl; sgTp?.text = p.tp; sgRr?.text = p.rr
@@ -1921,13 +1958,16 @@ class MainActivity : ComponentActivity() {
         s6.addView(label(gt, 13f, MUTED, false).apply { setLineSpacing(0f, 1.25f) }, lp(0))
 
         // 7) ผู้พัฒนา + error
-        val s7 = section(root, "ผู้พัฒนา · ข้อผิดพลาด")
+        val s7 = section(root, "บัญชี · ผู้พัฒนา · ข้อผิดพลาด")
         s7.addView(label(DEV_NAME, 18f, TEAL, true), lp(10))
         s7.addView(label("ติดตามข่าว อัปเดต และแจ้งปัญหาได้ที่กลุ่ม", 12f, MUTED, false), lp(8))
         val links = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        links.addView(chip("กลุ่ม LINE") { openUrl(LINE_URL) })
+        links.addView(chip("MT5Z Community") { openUrl(LINE_URL) })
         links.addView(chip("Facebook") { openUrl(FB_URL) })
         s7.addView(links, lp(8))
+        gap(s7)
+        s7.addView(label("โปรไฟล์ของเครื่องนี้", 13f, TXT, false), lp(8))
+        s7.addView(chip("แก้ไขชื่อ / รูป") { editProfile() }, lp(8))
         val crash = sp.getString("crash", null)
         if (crash != null) {
             gap(s7)
@@ -2051,7 +2091,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val poll = object : Runnable { override fun run() { refresh(); ui.postDelayed(this, 1000) } }
-    override fun onResume() { super.onResume(); web?.onResume(); ui.post(poll) }
+    override fun onResume() { super.onResume(); showProfile(); web?.onResume(); ui.post(poll) }
     override fun onPause() { super.onPause(); web?.onPause(); ui.removeCallbacks(poll) }
     override fun onDestroy() {
         scan?.cancelQuiet()
