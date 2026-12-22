@@ -2179,8 +2179,6 @@ class MainActivity : ComponentActivity() {
             val e = sp.edit(); for ((_, k, _) in rows) e.remove(k); e.apply()
             Vision.setColors(0, 0); colorRefresh(); android.widget.Toast.makeText(this, "คืนสีเดิมแล้ว", android.widget.Toast.LENGTH_SHORT).show()
         }, lp(8))
-        toggleRow(s3, "สลับ TF อัตโนมัติ (จบที่ M5)", "f_auto")
-        s3.addView(chip("เปิดสิทธิ์การช่วยเหลือพิเศษ") { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, lp(8))
         slider(s3, "ขนาดตัวอักษรบนกราฟ", "th_scale", 1.0f, 80, 160)
 
         // 4) การวิเคราะห์
