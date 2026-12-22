@@ -189,7 +189,7 @@ object Signals {
         return out.sortedBy { it.to }
     }
 
-    /** FVG / Order Block / Demand (DZ) / Supply (HZ) ที่ยังไม่ถูกทำลาย */
+    /** FVG / Order Block / Demand (DZ) / Supply (SZ) ที่ยังไม่ถูกทำลาย */
     fun zones(bars: List<Bar>, n: Int, sigs: List<Signal>): List<Zone> {
         val out = ArrayList<Zone>()
         val m = bars.size - 1
@@ -232,7 +232,7 @@ object Signals {
             if (!broken) out.add(Zone("OB", s.bull, b.h, b.l, idx))
         }
 
-        // DZ / HZ: swing ที่ราคาพุ่งออกแรง (>= 1.5 เท่าของช่วงเฉลี่ย)
+        // DZ / SZ: swing ที่ราคาพุ่งออกแรง (>= 1.5 เท่าของช่วงเฉลี่ย)
         for (p in n until m - n) {
             var isH = true; var isL = true
             for (k in 1..n) {
@@ -258,7 +258,7 @@ object Signals {
                 if (bodyBot - mn >= avg * 1.5) {
                     var broken = false
                     for (q in p + 1..m) if (bars[q].c > b.h) { broken = true; break }
-                    if (!broken) out.add(Zone("HZ", false, b.h, bodyBot, p))
+                    if (!broken) out.add(Zone("SZ", false, b.h, bodyBot, p))
                 }
             }
         }
@@ -638,7 +638,7 @@ class OverlayView(ctx: Context) : View(ctx) {
             moveTo(m.x, y); lineTo(m.x + 24f, y + 30f * k); lineTo(m.x + 7f, y + 30f * k); lineTo(m.x + 7f, y + 68f * k)
             lineTo(m.x - 7f, y + 68f * k); lineTo(m.x - 7f, y + 30f * k); lineTo(m.x - 24f, y + 30f * k); close()
         }
-        val col = if (m.old) 0xFF9CA3AF.toInt() else if (m.bull) 0xFF00E5FF.toInt() else 0xFFE040FB.toInt()
+        val col = if (m.old) 0xFF9CA3AF.toInt() else context.getSharedPreferences("cfg", Context.MODE_PRIVATE).getInt(if (m.bull) "c_buy" else "c_sell", if (m.bull) 0xFF00E5FF.toInt() else 0xFFE040FB.toInt())
         mp.style = Paint.Style.STROKE; mp.strokeWidth = 9f; mp.color = Color.BLACK; c.drawPath(p, mp)
         mp.style = Paint.Style.FILL; mp.color = if (m.solid) col else Color.BLACK; c.drawPath(p, mp)
         mp.style = Paint.Style.STROKE; mp.strokeWidth = 4f; mp.color = col; c.drawPath(p, mp)
@@ -659,6 +659,8 @@ class OverlayView(ctx: Context) : View(ctx) {
 
     private var fillAlpha = 0x24
     fun setTheme(alpha: Int, scale: Float) {
+        val d = context.getSharedPreferences("cfg", Context.MODE_PRIVATE).getInt("c_dbg", 0xFF080C12.toInt())
+        dbg.color = (d and 0x00FFFFFF) or (205 shl 24)
         fillAlpha = alpha.coerceIn(8, 160)
         txt.textSize = 34f * scale; small.textSize = 24f * scale
     }
@@ -999,11 +1001,50 @@ class CaptureService : Service() {
     private fun dashW() = W * 0.40f
     private fun dashH() = dashLines * 34f + 24f
 
+    @Volatile private var switching = false
+    private var lastSwitch = 0L
+    private var lastTarget = ""
+    @Volatile private var blockedUntil = 0L
+
+    private fun grab() = reader?.acquireLatestImage()?.let { toBitmap(it) }
+
+    /** คืน true เมื่อเริ่มสลับจริง ถ้า false ให้วิเคราะห์ TF ปัจจุบันต่อ */
+    private fun switchTf(cur: String, target: String): Boolean {
+        val svc = AutoTf.instance ?: return false
+        val now = SystemClock.elapsedRealtime()
+        // พักถ้าเพิ่งล้มเหลว หรือเพิ่งสั่ง TF เดิมแล้วกราฟไม่เปลี่ยน
+        if (switching || now < blockedUntil || (target == lastTarget && now - lastSwitch < 30000)) return false
+        switching = true; lastSwitch = now; lastTarget = target
+        marks = emptyList(); show("")          // ซ่อนโอเวอร์เลย์ก่อนอ่านปุ่ม
+        fun done(msg: String) { switching = false; drawn = false; stable = 0; lastSig = null
+            if (msg != "") { blockedUntil = SystemClock.elapsedRealtime() + 300000; show(msg) } }
+        bg.postDelayed({
+            val a = grab()?.let { AutoTf.locate(it, cur, 0.14f) }
+            if (a == null) done("SMC: หาปุ่ม $cur ไม่เจอ เปลี่ยนเป็น $target เอง") else {
+                svc.tap(a.first, a.second)
+                bg.postDelayed({
+                    val b = grab()?.let { AutoTf.locate(it, target, 1f) }
+                    if (b == null) done("SMC: หาปุ่ม $target ไม่เจอ เลือกเอง") else { svc.tap(b.first, b.second); done("") }
+                }, 1200)
+            }
+        }, 800)
+        return true
+    }
+
     private fun step() {
+        if (switching) return
         val refSec = sp.getInt("refresh", 20)
         if (drawn && refSec > 0 && SystemClock.elapsedRealtime() - drawnAt > refSec * 1000L) {
-            drawn = false; stable = 0; lastSig = null
-            show("SMC: กำลังอัปเดต…")
+            // ซ่อนแค่เสี้ยววินาทีเพื่อถ่ายกราฟเปล่า แล้วโชว์ของเดิมระหว่างวิเคราะห์
+            switching = true
+            main.post { overlay?.alpha = 0f }
+            bg.postDelayed({
+                val clean = grab()
+                main.post { overlay?.alpha = 1f }
+                switching = false
+                drawnAt = SystemClock.elapsedRealtime()
+                if (clean != null) { lastFull = clean; analyze(clean) }
+            }, 200)
             return
         }
         val img = reader?.acquireLatestImage()
@@ -1088,10 +1129,10 @@ class CaptureService : Service() {
         fun pickZ(kind: String, k: Int) =
             vis.filter { it.kind == kind }.sortedBy { Math.abs((it.top + it.bottom) / 2 - price) }.take(k)
         val zs = (if (fFvg) pickZ("FVG", 4) else emptyList()) + (if (fOb) pickZ("OB", 2) else emptyList()) +
-            (if (fDm) pickZ("DZ", 2) + pickZ("HZ", 2) else emptyList())
+            (if (fDm) pickZ("DZ", 3) + pickZ("SZ", 3) else emptyList())
         val sigs = if (fSig) all.filter { it.to >= off && it.level > visLo && it.level < visHi }.takeLast(20) else emptyList()
         val rightX = ax.toFloat()
-        val pal = Theme.pal(sp.getInt("th_theme", 0))
+        val pal = Theme.pal(sp.getInt("th_theme", 0)).also { p -> for (i in p.indices) p[i] = sp.getInt("c$i", p[i]) }
         // บันทึก TF นี้เป็นราคาจริง แล้วดึงโซน HTF มาใช้
         Mtf.save(sp, Mtf.snapshot(tf, inf, all, Signals.zones(bars, swing, all), bars, dl))
         val parent = Mtf.parent(sp, tf)
@@ -1099,6 +1140,10 @@ class CaptureService : Service() {
         val htfName = parent?.tf ?: "HTF"
         val htfZones = parent?.zones?.map { it.copy(top = it.top - dl, bottom = it.bottom - dl) } ?: emptyList()
         val gray2 = 0xFF9CA3AF.toInt()
+        if (manual == "" && sp.getBoolean("f_auto", true) && AutoTf.instance != null) {
+            val target = if (tf == "M5") (if (parent == null || parent.old()) "H1" else null) else "M5"
+            if (target != null && switchTf(tf, target)) return
+        }
         val items = ArrayList<Item>()
         for (sg in sigs.filter { it.type != "CISD" }.takeLast(12) + sigs.filter { it.type == "CISD" }.takeLast(2)) {
             val aligned = htf == 0 || sg.bull == (htf > 0)
@@ -1111,14 +1156,15 @@ class CaptureService : Service() {
             it.level > visLo && it.level < visHi && (!it.swept || it.sweepAt >= bars.size - 40)
         }.sortedBy { it.to }.takeLast(4) else emptyList()
         for (q in liqs) {
-            val col = if (q.kind == "EQH") 0xFFFF9AA2.toInt() else 0xFF9AE6B4.toInt()
+            val col = if (q.kind == "EQH") sp.getInt("c_eqh", 0xFFFF9AA2.toInt()) else sp.getInt("c_eql", 0xFF9AE6B4.toInt())
             items.add(Item(xOf(q.from), if (q.swept) xOf(q.sweepAt) else rightX, yOf(q.level),
                 q.kind + (if (q.swept) " ⚡กวาด" else ""), col))
         }
         val colFvg = pal[0]; val colOb = pal[1]; val colDm = pal[2]; val colSp = pal[3]
         val boxes = zs.map { z ->
             val col = when (z.kind) { "FVG" -> colFvg; "OB" -> colOb; "DZ" -> colDm; else -> colSp }
-            Box(xOf(z.from), yOf(z.top), rightX, yOf(z.bottom), z.kind + (if (z.bull) "▲" else "▼"), col)
+            val no = if (z.kind == "DZ" || z.kind == "SZ") " " + (zs.filter { it.kind == z.kind }.indexOf(z) + 1) else ""
+            Box(xOf(z.from), yOf(z.top), rightX, yOf(z.bottom), z.kind + no + (if (z.bull) "▲" else "▼"), col)
         }
 
         val pct = if (inf.hi > inf.lo) (price - inf.lo) / (inf.hi - inf.lo) * 100.0 else 50.0
@@ -1126,7 +1172,7 @@ class CaptureService : Service() {
             val z = zs.filter { it.kind == kind }.minByOrNull { Math.abs((it.top + it.bottom) / 2 - price) }
             return if (z == null) "-" else f(z.bottom) + "-" + f(z.top)
         }
-        val up = 0xFF40E0D0.toInt(); val down = 0xFFFF7A3C.toInt(); val gray = Color.rgb(215, 215, 215)
+        val up = sp.getInt("c_up", 0xFF40E0D0.toInt()); val down = sp.getInt("c_down", 0xFFFF7A3C.toInt()); val gray = Color.rgb(215, 215, 215)
         val trendTxt = when (inf.trend) { 1 -> "▲ ขาขึ้น (Bullish)"; -1 -> "▼ ขาลง (Bearish)"; else -> "– ไซด์เวย์" }
         val trendCol = when (inf.trend) { 1 -> up; -1 -> down; else -> gray }
         val zoneTxt = if (pct >= 50) "PREMIUM " + pct.toInt() + "%" else "DISCOUNT " + pct.toInt() + "%"
@@ -1138,7 +1184,7 @@ class CaptureService : Service() {
         val bias = when {
             dirT == 1 && pct < 50 -> "แผน: รอซื้อที่ DZ/OB"
             dirT == 1 -> "แผน: รอย่อ ไม่ไล่ซื้อ"
-            dirT == -1 && pct >= 50 -> "แผน: รอขายที่ HZ/OB"
+            dirT == -1 && pct >= 50 -> "แผน: รอขายที่ SZ/OB"
             dirT == -1 -> "แผน: รอเด้ง ไม่ไล่ขาย"
             else -> "แผน: รอโครงสร้างชัด"
         }
@@ -1209,7 +1255,7 @@ class CaptureService : Service() {
         lines.add("FVG ▲" + fb + " ▼" + fs to colFvg)
         lines.add("OB " + near("OB") to colOb)
         lines.add("DZ " + near("DZ") to colDm)
-        lines.add("HZ " + near("HZ") to colSp)
+        lines.add("SZ " + near("SZ") to colSp)
         lines.add(bias to trendCol)
         if (htf != 0) {
             val al = last != null && last.bull == (htf > 0)
@@ -1221,7 +1267,7 @@ class CaptureService : Service() {
         val ctxt = calcTxt
         if (ctxt != null) lines.add(ctxt to amber)
         // ---- SMC Pro Max ----
-        val cyan = 0xFF00E5FF.toInt(); val pink = 0xFFE040FB.toInt()
+        val cyan = sp.getInt("c_buy", 0xFF00E5FF.toInt()); val pink = sp.getInt("c_sell", 0xFFE040FB.toInt())
         val found = if (parent == null) null
             else ProMax.find(bars, all, htfZones, htf, parent.hi - dl, parent.lo - dl)
         // เรียลไทม์เท่านั้น: รับจุดสับตอนแท่งเพิ่งปิด จุดเก่าที่เพิ่งมาเจอไม่วาด
@@ -1243,18 +1289,18 @@ class CaptureService : Service() {
             val col = if (pm.bull) cyan else pink
             pmLines.add((if (pm.bull) "▲ BUY " else "▼ SELL ") + (if (pm.step == 4) "สับ · " else "รอ · ") + pm.state to col)
             if (pm.step == 4) {
-                pmLines.add("สับ " + f(pm.entry) + (if (pm.addAt >= 0) " · เติม " + f(pm.add) else "") + " · SL " + f(pm.sl) to col)
+                pmLines.add("สับ " + f(pm.entry) + pm.adds.mapIndexed { k, a -> " · เติม" + (k + 2) + " " + f(a.second) }.joinToString("") + " · SL " + f(pm.sl) to col)
                 pmLines.add("TP1 " + f(pm.tp1) + " · TP2 " + f(pm.tp2) to gray)
                 pmLines.add("MSS " + f(pm.mss) + " · โดดถ้าปิด" + (if (pm.bull) "ต่ำกว่า " else "สูงกว่า ") + f(pm.cut) to gray)
             }
         }
         marks = if (pm == null || pm.step != 4) emptyList() else
-            listOf(pm.entryAt to "สับ", pm.addAt to "เติม").filter { it.first >= 0 && it.first >= off && it.first < off + n }
+            (listOf(pm.entryAt to "สับ") + pm.adds.mapIndexed { k, a -> a.first to "เติม" + (k + 2) }).filter { it.first >= 0 && it.first >= off && it.first < off + n }
                 .map { Mark(xOf(it.first), yOf(if (pm.bull) bars[it.first].l else bars[it.first].h), pm.bull, true,
                     it.second + (if (pm.bull) " BUY" else " SELL")) }
         // จุดที่มาเจอย้อนหลัง: ลูกศรเทา ไม่แจ้งเตือน ไม่ขึ้นแผนเข้า
         val past = found?.takeIf { pm == null && it.step == 4 }
-        if (past != null) marks = listOf(past.entryAt to "สับแล้ว", past.addAt to "เติมแล้ว")
+        if (past != null) marks = (listOf(past.entryAt to "สับแล้ว") + past.adds.mapIndexed { k, a -> a.first to "เติม" + (k + 2) + "แล้ว" })
             .filter { it.first >= 0 && it.first >= off && it.first < off + n }
             .map { Mark(xOf(it.first), yOf(if (past.bull) bars[it.first].l else bars[it.first].h), past.bull, false,
                 it.second + (if (past.bull) " BUY" else " SELL"), true) }
@@ -1286,8 +1332,9 @@ class CaptureService : Service() {
         if (pm != null && on) {
             fun mk(ok: Boolean) = if (ok) "✔" else "○"
             val mssMark = if (pm.passed) "✔" else if (pm.state.startsWith("โดด: MSS")) "✘" else "○"
-            smart.add("✔กวาด ✔สับ " + mk(pm.addAt >= 0) + "เติม " + mssMark + "MSS" to Color.WHITE)
-            smart.add("สับ " + f(pm.entry) + (if (pm.addAt >= 0) " · เติม " + f(pm.add) else "") to Color.WHITE)
+            smart.add("✔กวาด ✔สับ " + mk(pm.adds.isNotEmpty()) + "เติม " + pm.adds.size + "/3 " + mssMark + "MSS" to Color.WHITE)
+            smart.add("สับ " + f(pm.entry) to Color.WHITE)
+            pm.adds.forEachIndexed { k, a -> smart.add("เติม" + (k + 2) + " " + f(a.second) to Color.WHITE) }
             smart.add("SL " + f(pm.sl) + " · MSS " + f(pm.mss) to pink)
             smart.add("TP1 " + f(pm.tp1) + " · TP2 " + f(pm.tp2) to cyan)
             if (!done) smart.add("ตอนนี้ " + String.format(java.util.Locale.US, "%+.2f", gain) + " $" to (if (gain >= 0) green else amber))
@@ -1308,7 +1355,7 @@ class CaptureService : Service() {
             val x = xOf(pm.sweepAt)
             val yl = yOf(pm.level)
             listOf(
-                Item((x - spacing * 12).coerceAtLeast(0f), x, yl, "$$$ " + f(pm.level), Color.YELLOW)
+                Item((x - spacing * 12).coerceAtLeast(0f), x, yl, "$$$ " + f(pm.level), sp.getInt("c_lq", Color.YELLOW))
             ).filter { it.y > ct && it.y < cb }
         }
         // ป้าย "สับ" ตรงจุดเข้า และ "จุดโดด" ที่ระดับ SL
@@ -1324,45 +1371,24 @@ class CaptureService : Service() {
             val key = pm.bull.toString() + Math.round(pm.entry * 10)
             if (key != sp.getString("pm_exit", "")) {
                 sp.edit().putString("pm_exit", key).apply()
-                if (!firstRun && sp.getBoolean("f_alert", true)) alert("MT5Z: " + pm.state, "ระดับ " + f(pm.exit))
+                if (sp.getBoolean("f_alert", true)) alert("MT5Z: " + pm.state, "ระดับ " + f(pm.exit))
             }
         }
         val pmKey = if (pm == null || pm.step < 4) "" else pm.bull.toString() + Math.round(pm.entry * 10)
         if (pmKey != "" && pmKey != sp.getString("pm_key", "")) {
             sp.edit().putString("pm_key", pmKey).apply()
-            if (!firstRun && sp.getBoolean("f_alert", true) && pm != null && pm.entryAt >= bars.size - 5)
+            if (sp.getBoolean("f_alert", true) && pm != null && pm.entryAt >= bars.size - 5)
                 alert("MT5Z: สับ " + (if (pm.bull) "BUY" else "SELL") + " " + tf, "ราคา " + f(pm.entry) + " · SL " + f(pm.sl))
         }
         val shown = if (fullDash) full else smart
         dashLines = shown.size
         val dash = if (fDash) Dash(dx, ct + 8f, dashW(), shown) else null
         val clipR = RectF(0f, ct.toFloat(), rightX, cb.toFloat())
-        if (sp.getBoolean("f_alert", true)) {
-            val newest = all.lastOrNull { it.to >= bars.size - 4 }
-            val sk = if (newest == null) "" else newest.type + newest.bull + Math.round(newest.level * 100)
-            if (sk != lastSigKey) {
-                if (!firstRun && newest != null) alert("MT5Z: " + newest.type + (if (newest.bull) " ▲" else " ▼"),
-                    "ระดับ " + f(newest.level) + (if (htf != 0 && newest.bull != (htf > 0)) " · สวนเทรนด์ " + htfName else ""))
-                lastSigKey = sk
-            }
-            val inZone = zs.firstOrNull { price >= it.bottom && price <= it.top }
-            val zk = if (inZone == null) "" else inZone.kind + inZone.bull + Math.round(inZone.top * 100)
-            if (zk != lastZoneKey) {
-                if (!firstRun && inZone != null) alert("MT5Z: ราคาเข้าโซน " + inZone.kind + (if (inZone.bull) "▲" else "▼"),
-                    f(inZone.bottom) + " - " + f(inZone.top))
-                lastZoneKey = zk
-            }
-            val sw = liqs.lastOrNull { it.swept && it.sweepAt >= bars.size - 3 }
-            val lk = if (sw == null) "" else sw.kind + Math.round(sw.level * 100)
-            if (lk != lastLiqKey) {
-                if (!firstRun && sw != null) alert("MT5Z: กวาดสภาพคล่อง " + sw.kind, "ระดับ " + f(sw.level))
-                lastLiqKey = lk
-            }
-            val pk = if (pl != null && (pl.grade == "A" || pl.grade == "B")) pl.dir.toString() + pl.entry + pl.grade else ""
-            if (pk != lastPlanKey) {
-                if (!firstRun && pm == null && pl != null && pk != "") alert("MT5Z: แผนเกรด " + pl.grade + (if (pl.dir > 0) " ซื้อ" else " ขาย"),
-                    "Entry " + pl.entry + " · SL " + pl.sl + " · TP " + pl.tp)
-                lastPlanKey = pk
+        if (pm != null && pm.adds.isNotEmpty() && pm.adds.last().first >= bars.size - 4) {
+            val k = pm.bull.toString() + Math.round(pm.entry * 10) + "_" + pm.adds.size
+            if (k != sp.getString("pm_add", "")) {
+                sp.edit().putString("pm_add", k).apply()
+                if (sp.getBoolean("f_alert", true)) alert("MT5Z: จุดเติม " + (pm.adds.size + 1) + " " + tf, "ราคา " + f(pm.adds.last().second))
             }
         }
         firstRun = false
@@ -1370,7 +1396,8 @@ class CaptureService : Service() {
         main.post { overlay?.setTheme(ta, ts) }
         val htfBoxes = htfZones.filter { yOf(it.top) < cb && yOf(it.bottom) > ct }.takeLast(6).map {
             Box(0f, yOf(it.top).coerceAtLeast(ct.toFloat()), rightX, yOf(it.bottom).coerceAtMost(cb.toFloat()),
-                htfName + " " + it.kind, if (it.bull) up else down)
+                htfName + " " + it.kind + (if (it.kind == "DZ" || it.kind == "SZ") " " + (1 + htfZones.count { o ->
+                    o.kind == it.kind && Math.abs((o.top + o.bottom) / 2 - price) < Math.abs((it.top + it.bottom) / 2 - price) }) else ""), if (it.bull) up else down)
         }
         show(items + pmItems + pmSweep + pmEntry + pmExit, htfBoxes + boxes + blindBox(), dash, clipR, "")
         drawn = true; stable = 0; drawnAt = SystemClock.elapsedRealtime()
@@ -1551,6 +1578,38 @@ class MainActivity : ComponentActivity() {
         row.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(chip("คัดลอก") { copyText(hex(c).substring(1)) })
         parent.addView(row, lp(8))
+    }
+
+    private fun parseColor(t: String): Int? {
+        val x = t.trim()
+        val names = mapOf("clrlime" to "00FF00", "clrred" to "FF0000", "clrgreen" to "008000", "clrblue" to "0000FF",
+            "clryellow" to "FFFF00", "clraqua" to "00FFFF", "clrmagenta" to "FF00FF", "clrwhite" to "FFFFFF",
+            "clrblack" to "000000", "clrorange" to "FFA500", "clrgold" to "FFD700", "clrgray" to "808080")
+        val rgb = x.split(",").mapNotNull { it.trim().toIntOrNull() }
+        if (rgb.size == 3 && rgb.all { it in 0..255 }) return Color.rgb(rgb[0], rgb[1], rgb[2])
+        val h = names[x.lowercase()] ?: x.removePrefix("#")
+        return if (h.length == 6) h.toIntOrNull(16)?.let { it or 0xFF000000.toInt() } else null
+    }
+
+    private fun codeRow(parent: LinearLayout, name: String, key: String, def: Int) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val cur = sp.getInt(key, 0).let { if (it == 0) def else it } and 0xFFFFFF
+        val t = label(name, 13f, TXT, false)
+        val e = android.widget.EditText(this).apply { setText(hex(cur)); setTextColor(cur or 0xFF000000.toInt()); textSize = 13f; setSingleLine() }
+        row.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(e, LinearLayout.LayoutParams(dp(110), -2))
+        row.addView(chip("ใช้") {
+            val c = parseColor(e.text.toString())
+            if (c == null) e.error = "โค้ดสีไม่ถูกต้อง" else {
+                sp.edit().putInt(key, c).apply(); e.setTextColor(c)
+                if (key == "c_bull" || key == "c_bear") {
+                    if (!sp.contains("c_bull") || sp.getInt("c_bull", 0) == 0) sp.edit().putInt("c_bull", 0xFF00FF00.toInt()).apply()
+                    if (!sp.contains("c_bear") || sp.getInt("c_bear", 0) == 0) sp.edit().putInt("c_bear", 0xFFFF0000.toInt()).apply()
+                    Vision.setColors(sp.getInt("c_bull", 0), sp.getInt("c_bear", 0)); colorRefresh()
+                }
+            }
+        })
+        parent.addView(row, lp(4))
     }
 
     /** อ่านภาพแคปจอ MT5 แล้วตั้งค่าพื้นที่ชาร์ตให้อัตโนมัติ */
@@ -2093,7 +2152,7 @@ class MainActivity : ComponentActivity() {
         toggleRow(s3, "BOS / MSS / CISD", "f_sig")
         toggleRow(s3, "FVG (ช่องว่างราคา)", "f_fvg")
         toggleRow(s3, "Order Block (OB)", "f_ob")
-        toggleRow(s3, "Demand / Supply (DZ / HZ)", "f_dm")
+        toggleRow(s3, "Demand / Supply (DZ / SZ)", "f_dm")
         toggleRow(s3, "แดชบอร์ด (เทรนด์ · แผน)", "f_dash")
         toggleRow(s3, "สภาพคล่อง EQH / EQL", "f_liq")
         toggleRow(s3, "ช่วงตลาด เอเชีย/ลอนดอน/นิวยอร์ก", "f_sess")
@@ -2108,6 +2167,20 @@ class MainActivity : ComponentActivity() {
         for ((i, nm) in Theme.names.withIndex()) tr.addView(chip(nm) { sp.edit().putInt("th_theme", i).apply(); thRefresh() })
         s3.addView(tr, lp(8))
         slider(s3, "ความทึบของโซน", "th_alpha", 0.14f, 5, 60)
+        sub(s3, "โค้ดสี", "พิมพ์ #00FF00 หรือ 0,255,0 หรือ clrLime แล้วกดใช้")
+        val rows = listOf(Triple("แท่งขึ้น (ให้ตรงกับ MT5)", "c_bull", 0x00FF00), Triple("แท่งลง (ให้ตรงกับ MT5)", "c_bear", 0xFF0000),
+            Triple("พื้นหลังแดชบอร์ด", "c_dbg", 0x080C12), Triple("FVG", "c0", 0xB464FF), Triple("OB", "c1", 0xFFC800),
+            Triple("DZ", "c2", 0x00AAFF), Triple("SZ", "c3", 0xFF8C00), Triple("CISD", "c5", 0xFF40FF), Triple("BOS/CHoCH", "c6", 0x00E5FF),
+            Triple("EQH", "c_eqh", 0xFF9AA2), Triple("EQL", "c_eql", 0x9AE6B4), Triple("กวาด LQ $$$", "c_lq", 0xFFFF00),
+            Triple("BUY", "c_buy", 0x00E5FF), Triple("SELL", "c_sell", 0xE040FB),
+            Triple("โซน HTF ขาขึ้น", "c_up", 0x40E0D0), Triple("โซน HTF ขาลง", "c_down", 0xFF7A3C))
+        for ((nm, key, def) in rows) codeRow(s3, nm, key, def)
+        s3.addView(chip("คืนสีเดิม") {
+            val e = sp.edit(); for ((_, k, _) in rows) e.remove(k); e.apply()
+            Vision.setColors(0, 0); colorRefresh(); android.widget.Toast.makeText(this, "คืนสีเดิมแล้ว", android.widget.Toast.LENGTH_SHORT).show()
+        }, lp(8))
+        toggleRow(s3, "สลับ TF อัตโนมัติ (จบที่ M5)", "f_auto")
+        s3.addView(chip("เปิดสิทธิ์การช่วยเหลือพิเศษ") { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, lp(8))
         slider(s3, "ขนาดตัวอักษรบนกราฟ", "th_scale", 1.0f, 80, 160)
 
         // 4) การวิเคราะห์
@@ -2161,7 +2234,7 @@ class MainActivity : ComponentActivity() {
             "3. กด \"เริ่มสแกน\" → อนุญาต \"แสดงทับแอปอื่น\" (กดไม่ได้: ตั้งค่า → แอป → MT5Z → ⋮ → อนุญาตการตั้งค่าที่จำกัด) → เลือกจับภาพ \"ทั้งหน้าจอ\"\n\n" +
             "4. สลับไป MT5 ทิ้งจอนิ่ง 1-2 วินาที เส้นและโซนจะขึ้นเอง เลื่อน/ซูมแล้วรอให้นิ่งอีกครั้ง\n\n" +
             "5. ปุ่มลอยด้านข้าง: SMC = เปิด/ปิดทั้งหมด · โซน = ซ่อนกล่อง · แผง = ซ่อนแผงข้อมูล ลากย้ายที่แถบ ≡\n\n" +
-            "6. ความหมาย: BOS ทะลุโครงสร้างตามเทรนด์ · CHoCH เปลี่ยนโครงสร้าง · CISD เปลี่ยนทิศการส่งราคา · FVG ช่องว่างราคา · OB Order Block · DZ/HZ โซนดีมานด์/ซัพพลาย · EQH/EQL แนวสภาพคล่อง (⚡กวาด = ไส้ทะลุแล้วปิดกลับ) · \"สวน\" = สัญญาณสวน TF ใหญ่\n\n" +
+            "6. ความหมาย: BOS ทะลุโครงสร้างตามเทรนด์ · CHoCH เปลี่ยนโครงสร้าง · CISD เปลี่ยนทิศการส่งราคา · FVG ช่องว่างราคา · OB Order Block · DZ/SZ โซนดีมานด์/ซัพพลาย · EQH/EQL แนวสภาพคล่อง (⚡กวาด = ไส้ทะลุแล้วปิดกลับ) · \"สวน\" = สัญญาณสวน TF ใหญ่\n\n" +
             "7. แจ้งเตือน: เด้งเมื่อมีสัญญาณใหม่ ราคาเข้าโซน กวาดสภาพคล่อง หรือมีแผนเกรด A/B ใหม่\n\n" +
             "8. ถ้าไม่ขึ้น: เช็กสีแท่ง, เลือกภาพแคปจอใหม่, ซูมออกให้เห็นแท่ง 20 แท่งขึ้นไป, ใช้แดนบอดกันส่วนที่รบกวน, ตั้งแบตเตอรี่ของแอปเป็น \"ไม่จำกัด\"\n\n" +
             "ไม่ใช้งานให้กดหยุด เพราะระหว่างทำงานแอปเห็นหน้าจอทั้งหมด · แอปเป็นตัวช่วยดูกราฟ ไม่ใช่คำแนะนำการซื้อขาย"
@@ -2269,7 +2342,7 @@ class MainActivity : ComponentActivity() {
             "> htf bias: $htfTxt",
             "> chart memory: $mem records",
             "> scanning BOS / MSS / CISD",
-            "> mapping FVG · OB · DZ · HZ",
+            "> mapping FVG · OB · DZ · SZ",
             "> liquidity EQH/EQL sweep check",
             "[ OK ] overlay ready → MT5"
         )

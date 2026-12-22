@@ -7,7 +7,7 @@ data class Setup(
     val level: Double = 0.0, val wick: Double = 0.0,   // ระดับที่โดนกวาด และปลายไส้ที่กวาด
     val mss: Double = 0.0, val cut: Double = 0.0,      // MSS ที่ต้องผ่าน และระดับที่ปิดหลุดแล้วโดด
     val exitAt: Int = -1, val exit: Double = 0.0,
-    val addAt: Int = -1, val add: Double = 0.0,      // จุดเติมตอนรีเทส
+    val adds: List<Pair<Int, Double>> = emptyList(), // จุดเติม 2,3,4 (แท่ง, ราคา)
     val passed: Boolean = false
 )
 
@@ -83,8 +83,10 @@ object ProMax {
         var passed = false
         var exitAt = -1
         var exit = 0.0
-        var addAt = -1
-        var add = 0.0
+        val adds = ArrayList<Pair<Int, Double>>()
+        var lastPivot = ext         // ปลายรีเทสของจุดเติมล่าสุด
+        var run = bars[e].c         // ราคาไปไกลสุดก่อนรีเทสรอบนี้
+        var peak = run              // ค่า run ตอนเติมครั้งล่าสุด
         var state = "รอผ่าน MSS"
         var safe = false
         var got1 = false
@@ -92,6 +94,7 @@ object ProMax {
         for (i in e + 1..m) {
             val b = bars[i]
             val best = if (bull) b.h else b.l
+            if (i - 2 >= e) { val v = if (bull) bars[i - 2].h else bars[i - 2].l; if ((v - run) * d > 0) run = v }
             val stop = if (safe) entry else sl
             if (hit(b, stop)) {
                 state = if (got1) "โดด: จบหลัง TP1" else if (safe) "โดด: ที่ทุน" else "โดด: แตะ SL"
@@ -103,11 +106,15 @@ object ProMax {
             if ((best - tp1) * d >= 0) got1 = true
             if (i < m && i - 1 > e && pivot(i - 1, 1) && (far(bars[i - 1]) - ext) * d > 0) {
                 retested = true
-                if (addAt < 0) { addAt = i; add = b.c }
+                val p = far(bars[i - 1])
+                // เติมครั้งถัดไปได้ต่อเมื่อราคาทำคลื่นใหม่ และรีเทสยกตัวกว่าครั้งก่อน
+                if (adds.size < 3 && (adds.isEmpty() || ((p - lastPivot) * d > 0 && (run - peak) * d > 0))) {
+                    adds.add(i to b.c); lastPivot = p; peak = run
+                }
             }
             if (retested && (best - entry) * d >= BE) safe = true
             state = if (got1) "ถึง TP1 ถือต่อ" else if (safe) "เลื่อน SL มาที่ทุน" else if (passed) "MSS ผ่าน ถือยาว" else "รอผ่าน MSS"
         }
-        return Setup(bull, 4, s, e, entry, sl, tp1, tp2, state, swept, ext, mss, cut, exitAt, exit, addAt, add, passed)
+        return Setup(bull, 4, s, e, entry, sl, tp1, tp2, state, swept, ext, mss, cut, exitAt, exit, adds, passed)
     }
 }

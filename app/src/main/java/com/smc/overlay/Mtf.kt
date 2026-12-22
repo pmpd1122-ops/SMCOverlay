@@ -33,7 +33,7 @@ object Mtf {
     fun snapshot(tf: String, inf: Info, sigs: List<Signal>, zones: List<Zone>, bars: List<Bar>, dl: Double): Snap {
         var hi = inf.hi
         var lo = inf.lo
-        val out = ArrayList(zones.filter { it.kind == "DZ" || it.kind == "HZ" })
+        val out = ArrayList(zones.filter { it.kind == "DZ" || it.kind == "SZ" })
         val brk = sigs.lastOrNull { it.type == "BOS" || it.type == "CHoCH" }
         if (brk != null) {
             val leg = bars.subList(brk.from, brk.to + 1)
