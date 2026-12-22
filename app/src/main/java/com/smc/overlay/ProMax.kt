@@ -1,6 +1,6 @@
 package com.smc.overlay
 
-/** ลำดับเข้าเทรด SMC Pro Max: โครงสร้าง HTF -> กวาด LQ+รีเจค (สับ) -> รีเทส (เติม) -> MSS (ถือ/โดด) */
+/** ลำดับเข้าเทรด SMC Pro Max: โครงสร้าง HTF -> กวาด LQ ในโซน+รีเจค (สับ) -> รีเทส (เติม) -> MSS (ถือ/โดด) */
 data class Setup(
     val bull: Boolean, val step: Int, val sweepAt: Int, val entryAt: Int,
     val entry: Double, val sl: Double, val tp1: Double, val tp2: Double, val state: String,
@@ -28,26 +28,37 @@ object ProMax {
         fun pivot(p: Int, k: Int) = p >= k && p + k < m &&
             (1..k).all { (far(bars[p - it]) - far(bars[p])) * d > 0 && (far(bars[p + it]) - far(bars[p])) * d > 0 }
 
+        // กวาดต้องแตะโซน OB/DZ/SZ ของ HTF ถึงจะสับ
+        fun inZone(i: Int) = zones.any {
+            it.kind != "FVG" && it.bull == bull && it.from < i && bars[i].l <= it.top && bars[i].h >= it.bottom
+        }
         var level = Double.NaN
-        var s = -1
-        var from = -1
+        var c = -1                  // กวาดล่าสุด (ในหรือนอกโซน)
+        var cLevel = 0.0
+        var s = -1                  // กวาดล่าสุดที่อยู่ในโซน
         var swept = 0.0
-        var levelAt = -1
         for (i in 0 until m) {
-            if (pivot(i - 3, 3)) { level = far(bars[i - 3]); levelAt = i - 3 }
+            if (pivot(i - 3, 3)) { level = far(bars[i - 3]) }
             // ไส้ถัดมาภายใน 5 แท่งที่ไปไกลกว่าเดิมแล้วปิดกลับ = ใช้ไส้นั้นแทน
-            if (s >= 0 && i - s <= 5 && (far(bars[i]) - far(bars[s])) * d < 0 && (bars[i].c - swept) * d > 0) s = i
+            if (c >= 0 && i - c <= 5 && (far(bars[i]) - far(bars[c])) * d < 0 && (bars[i].c - cLevel) * d > 0) {
+                c = i
+                if (inZone(i)) { s = i; swept = cLevel }
+            }
             if (level.isNaN() || (far(bars[i]) - level) * d >= 0) continue
-            if ((bars[i].c - level) * d > 0) { s = i; swept = level; from = levelAt }    // ไส้ทะลุแล้วปิดกลับ = กวาด + รีเจค
+            if ((bars[i].c - level) * d > 0) {       // ไส้ทะลุแล้วปิดกลับ = กวาด + รีเจค
+                c = i; cLevel = level
+                if (inZone(i)) { s = i; swept = level }
+            }
             level = Double.NaN
         }
-        if (s < 0 || m - s > 60) return null
+        if (s < 0 || m - s > 60) {
+            if (c < 0 || m - c > 60) return null
+            val w = far(bars[c])
+            return Setup(bull, 1, c, -1, 0.0, w - d * SPREAD, 0.0, 0.0, "กวาดนอกโซน OB/DZ/SZ", cLevel, w)
+        }
 
         val ext = far(bars[s])
         val trendOk = htf != 0 && bull == (htf > 0)   // ข้อ 1: โครงสร้างจาก HTF
-        val inZone = zones.any {
-            it.kind != "FVG" && it.bull == bull && it.from < s && bars[s].l <= it.top && bars[s].h >= it.bottom
-        }
         val sl = ext - d * SPREAD
         fun hit(b: Bar, v: Double) = (far(b) - v) * d <= 0
         fun wait(step: Int, t: String) = Setup(bull, step, s, -1, 0.0, sl, 0.0, 0.0, t, swept, ext)
@@ -97,7 +108,6 @@ object ProMax {
             if (retested && (best - entry) * d >= BE) safe = true
             state = if (got1) "ถึง TP1 ถือต่อ" else if (safe) "เลื่อน SL มาที่ทุน" else if (passed) "MSS ผ่าน ถือยาว" else "รอผ่าน MSS"
         }
-        if (inZone) state += " · ในโซน"
         return Setup(bull, 4, s, e, entry, sl, tp1, tp2, state, swept, ext, mss, cut, exitAt, exit, addAt, add, passed)
     }
 }

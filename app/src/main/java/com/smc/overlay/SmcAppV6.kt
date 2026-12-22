@@ -1080,7 +1080,7 @@ class CaptureService : Service() {
             vis.filter { it.kind == kind }.sortedBy { Math.abs((it.top + it.bottom) / 2 - price) }.take(k)
         val zs = (if (fFvg) pickZ("FVG", 4) else emptyList()) + (if (fOb) pickZ("OB", 2) else emptyList()) +
             (if (fDm) pickZ("DZ", 2) + pickZ("HZ", 2) else emptyList())
-        val sigs = if (fSig) all.filter { it.to >= off && it.level > visLo && it.level < visHi }.takeLast(6) else emptyList()
+        val sigs = if (fSig) all.filter { it.to >= off && it.level > visLo && it.level < visHi }.takeLast(20) else emptyList()
         val rightX = ax.toFloat()
         val pal = Theme.pal(sp.getInt("th_theme", 0))
         // บันทึก TF นี้เป็นราคาจริง แล้วดึงโซน HTF มาใช้
@@ -1091,7 +1091,7 @@ class CaptureService : Service() {
         val htfZones = parent?.zones?.map { it.copy(top = it.top - dl, bottom = it.bottom - dl) } ?: emptyList()
         val gray2 = 0xFF9CA3AF.toInt()
         val items = ArrayList<Item>()
-        for (sg in sigs.filter { it.type != "CISD" }.takeLast(2) + sigs.filter { it.type == "CISD" }.takeLast(2)) {
+        for (sg in sigs.filter { it.type != "CISD" }.takeLast(12) + sigs.filter { it.type == "CISD" }.takeLast(2)) {
             val aligned = htf == 0 || sg.bull == (htf > 0)
             val col = if (!aligned) gray2 else when (sg.type) { "MSS" -> pal[4]; "CISD" -> pal[5]; else -> pal[6] }
             items.add(Item(xOf(sg.from), xOf(sg.to), yOf(sg.level),
@@ -1252,7 +1252,8 @@ class CaptureService : Service() {
         val act: Pair<String, Int> = when {
             parent == null -> Mtf.guide(tf, null) to Color.YELLOW
             htf == 0 -> "รอ " + htfName + " เลือกทิศ" to gray
-            pm == null || !on -> "รอกวาด LQ " + (if (htf > 0) "▲ หา BUY" else "▼ หา SELL") to Color.YELLOW
+            pm != null && !on -> pm.state + " · ยังไม่สับ" to amber
+            pm == null -> "รอกวาด LQ " + (if (htf > 0) "▲ หา BUY" else "▼ หา SELL") to Color.YELLOW
             done -> "โดดแล้ว · รอรอบใหม่" to amber
             tp2Hit -> "ถึง TP2 · เก็บกำไร" to green
             pm.passed -> "MSS ผ่าน · ถือยาว" to green
