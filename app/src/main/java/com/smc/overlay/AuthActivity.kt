@@ -24,6 +24,7 @@ class AuthActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         val editing = intent.getBooleanExtra("edit", false)
+        if (Lic.key(this) == null) { askKey(); return }
         if (Auth.loggedIn(this) && !editing) { enter(); return }
         window.statusBarColor = 0xFF071024.toInt(); window.navigationBarColor = 0xFF03040A.toInt()
 
@@ -89,6 +90,43 @@ class AuthActivity : Activity() {
         setContentView(ScrollView(this).apply {
             isFillViewport = true; background = CyberBg(resources.displayMetrics.density); addView(box)
         })
+    }
+
+    private fun askKey() {
+        window.statusBarColor = 0xFF071024.toInt(); window.navigationBarColor = 0xFF03040A.toInt()
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        fun lp(h: Int = -2) = LinearLayout.LayoutParams(-1, h).apply { bottomMargin = px(16) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(px(28), px(32), px(28), px(32))
+        }
+        fun label(t: String, size: Float, color: Int) = TextView(this).apply {
+            text = t; textSize = size; setTextColor(color); gravity = Gravity.CENTER; typeface = Fonts.bold(context)
+        }
+        box.addView(label("MT5Z", 40f, -1), lp())
+        box.addView(label("ใส่คีย์เพื่อเริ่มใช้งาน", 15f, 0xFF00E5FF.toInt()), lp())
+        val input = EditText(this).apply {
+            hint = "MT5Z-XXXX-XXXX-XXXX"; gravity = Gravity.CENTER; textSize = 17f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            setTextColor(-1); setHintTextColor(0xFF6F86A6.toInt())
+            background = CutDrawable(0xE60C1628.toInt(), px(12).toFloat(), 0xFF1E4A6E.toInt(), d)
+        }
+        box.addView(input, lp(px(56)))
+        val msg = label("", 13f, 0xFFFFC857.toInt())
+        box.addView(msg, lp())
+        val go = Button(this).apply { text = "ยืนยันคีย์" }
+        box.addView(go, lp(px(56)))
+        go.setOnClickListener {
+            val k = input.text.toString().trim().uppercase()
+            if (k.isEmpty()) { msg.text = "กรุณาใส่คีย์"; return@setOnClickListener }
+            go.isEnabled = false; msg.text = "กำลังตรวจสอบ…"
+            Thread {
+                val r = Lic.check(applicationContext, k)
+                runOnUiThread { go.isEnabled = true; if (r == "ok") recreate() else msg.text = Lic.message(r) }
+            }.start()
+        }
+        setContentView(ScrollView(this).apply { isFillViewport = true; background = CyberBg(d); addView(box) })
     }
 
     private fun choose() {

@@ -638,7 +638,7 @@ class OverlayView(ctx: Context) : View(ctx) {
             moveTo(m.x, y); lineTo(m.x + 24f, y + 30f * k); lineTo(m.x + 7f, y + 30f * k); lineTo(m.x + 7f, y + 68f * k)
             lineTo(m.x - 7f, y + 68f * k); lineTo(m.x - 7f, y + 30f * k); lineTo(m.x - 24f, y + 30f * k); close()
         }
-        val col = if (m.bull) 0xFF00E5FF.toInt() else 0xFFE040FB.toInt()
+        val col = if (m.old) 0xFF9CA3AF.toInt() else if (m.bull) 0xFF00E5FF.toInt() else 0xFFE040FB.toInt()
         mp.style = Paint.Style.STROKE; mp.strokeWidth = 9f; mp.color = Color.BLACK; c.drawPath(p, mp)
         mp.style = Paint.Style.FILL; mp.color = if (m.solid) col else Color.BLACK; c.drawPath(p, mp)
         mp.style = Paint.Style.STROKE; mp.strokeWidth = 4f; mp.color = col; c.drawPath(p, mp)
@@ -691,10 +691,10 @@ class OverlayView(ctx: Context) : View(ctx) {
         for (m in marks) {
             arrow(c, m)
             val ly = if (m.bull) m.y + 128f else m.y - 92f
-            mp.textSize = 46f; mp.typeface = face
+            mp.textSize = if (m.old) 34f else 46f; mp.typeface = face
             val lx = m.x - mp.measureText(m.label) / 2
             mp.style = Paint.Style.STROKE; mp.strokeWidth = 10f; mp.color = Color.BLACK; c.drawText(m.label, lx, ly, mp)
-            mp.style = Paint.Style.FILL; mp.color = Color.YELLOW; c.drawText(m.label, lx, ly, mp)
+            mp.style = Paint.Style.FILL; mp.color = if (m.old) 0xFF9CA3AF.toInt() else Color.YELLOW; c.drawText(m.label, lx, ly, mp)
         }
         if (cl != null) c.restore()
         val d = dash
@@ -1030,6 +1030,15 @@ class CaptureService : Service() {
         if (stable >= needStable && !drawn && f != null) analyze(f)
     }
 
+    private fun isLive(tf: String, st: Setup, price: Double, size: Int): Boolean {
+        val dir = if (st.bull) "b" else "s"
+        val k = "live_" + tf + "_" + dir
+        if (Math.abs(sp.getFloat(k, 0f) - price) < 0.3) return true      // จับได้ทันไว้แล้ว
+        if (st.entryAt < size - 3) return false                          // ย้อนหลัง
+        sp.edit().putFloat(k, price.toFloat()).apply()
+        return true
+    }
+
     private fun analyze(full: Bitmap) {
         val ct = (H * top).toInt(); val cb = (H * bottom).toInt(); val ax = (W * axisX).toInt()
         val chart = Bitmap.createBitmap(full, 0, ct, ax, cb - ct)
@@ -1213,8 +1222,10 @@ class CaptureService : Service() {
         if (ctxt != null) lines.add(ctxt to amber)
         // ---- SMC Pro Max ----
         val cyan = 0xFF00E5FF.toInt(); val pink = 0xFFE040FB.toInt()
-        val pm = if (parent == null) null
+        val found = if (parent == null) null
             else ProMax.find(bars, all, htfZones, htf, parent.hi - dl, parent.lo - dl)
+        // เรียลไทม์เท่านั้น: รับจุดสับตอนแท่งเพิ่งปิด จุดเก่าที่เพิ่งมาเจอไม่วาด
+        val pm = found?.takeIf { it.step < 4 || isLive(tf, it, it.entry + dl, bars.size) }
         if (pl != null && pm == null) {
             if (pl.grade == "-") lines.add("แผน: รอ confluence เพิ่ม (" + pl.score + "/" + pl.max + ")" to gray)
             else {
@@ -1241,6 +1252,12 @@ class CaptureService : Service() {
             listOf(pm.entryAt to "สับ", pm.addAt to "เติม").filter { it.first >= 0 && it.first >= off && it.first < off + n }
                 .map { Mark(xOf(it.first), yOf(if (pm.bull) bars[it.first].l else bars[it.first].h), pm.bull, true,
                     it.second + (if (pm.bull) " BUY" else " SELL")) }
+        // จุดที่มาเจอย้อนหลัง: ลูกศรเทา ไม่แจ้งเตือน ไม่ขึ้นแผนเข้า
+        val past = found?.takeIf { pm == null && it.step == 4 }
+        if (past != null) marks = listOf(past.entryAt to "สับแล้ว", past.addAt to "เติมแล้ว")
+            .filter { it.first >= 0 && it.first >= off && it.first < off + n }
+            .map { Mark(xOf(it.first), yOf(if (past.bull) bars[it.first].l else bars[it.first].h), past.bull, false,
+                it.second + (if (past.bull) " BUY" else " SELL"), true) }
         val dx = ax - W * 0.07f - dashW()
         // ---- แดชบอร์ดอัจฉริยะ: บอกก่อนว่าตอนนี้ต้องทำอะไร ----
         val green = 0xFF22C55E.toInt()
@@ -2284,7 +2301,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val poll = object : Runnable { override fun run() { refresh(); ui.postDelayed(this, 1000) } }
-    override fun onResume() { super.onResume(); showProfile(); web?.onResume(); ui.post(poll) }
+    override fun onResume() { super.onResume(); Lic.guard(this); showProfile(); web?.onResume(); ui.post(poll) }
     override fun onPause() { super.onPause(); web?.onPause(); ui.removeCallbacks(poll) }
     override fun onDestroy() {
         scan?.cancelQuiet()
