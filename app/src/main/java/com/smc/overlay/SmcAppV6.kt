@@ -1269,7 +1269,7 @@ class CaptureService : Service() {
         // ---- SMC Pro Max ----
         val cyan = sp.getInt("c_buy", 0xFF00E5FF.toInt()); val pink = sp.getInt("c_sell", 0xFFE040FB.toInt())
         val found = if (parent == null) null
-            else ProMax.find(bars, all, htfZones, htf, parent.hi - dl, parent.lo - dl)
+            else ProMax.find(bars, all, htfZones, htf, parent.hi - dl, parent.lo - dl, Signals.liquidity(bars, swing))
         // เรียลไทม์เท่านั้น: รับจุดสับตอนแท่งเพิ่งปิด จุดเก่าที่เพิ่งมาเจอไม่วาด
         val pm = found?.takeIf { it.step < 4 || isLive(tf, it, it.entry + dl, bars.size) }
         if (pl != null && pm == null) {

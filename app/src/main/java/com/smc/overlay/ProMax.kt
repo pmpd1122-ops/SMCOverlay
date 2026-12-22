@@ -16,13 +16,13 @@ object ProMax {
     private const val SPREAD = 0.30   // ดอลลาร์ เผื่อ spread ที่จุด SL
     private const val BE = 5.0        // กันหน้าทุนเมื่อกำไรเกินค่านี้ (500 จุด แบบ 2 ทศนิยม)
 
-    fun find(bars: List<Bar>, sigs: List<Signal>, zones: List<Zone>, htf: Int, hi: Double, lo: Double): Setup? {
-        val a = side(bars, sigs, zones, true, htf, hi, lo)
-        val b = side(bars, sigs, zones, false, htf, hi, lo)
+    fun find(bars: List<Bar>, sigs: List<Signal>, zones: List<Zone>, htf: Int, hi: Double, lo: Double, liqs: List<Liq> = emptyList()): Setup? {
+        val a = side(bars, sigs, zones, true, htf, hi, lo, liqs)
+        val b = side(bars, sigs, zones, false, htf, hi, lo, liqs)
         return listOfNotNull(a, b).filter { htf == 0 || it.bull == (htf > 0) }.maxByOrNull { it.sweepAt }
     }
 
-    private fun side(bars: List<Bar>, sigs: List<Signal>, zones: List<Zone>, bull: Boolean, htf: Int, hi: Double, lo: Double): Setup? {
+    private fun side(bars: List<Bar>, sigs: List<Signal>, zones: List<Zone>, bull: Boolean, htf: Int, hi: Double, lo: Double, liqs: List<Liq>): Setup? {
         val m = bars.size - 1          // แท่งสุดท้ายยังไม่ปิด
         val d = if (bull) 1.0 else -1.0
         fun far(b: Bar) = if (bull) b.l else b.h      // ฝั่งที่ถูกกวาด
@@ -52,6 +52,8 @@ object ProMax {
         }
         for (i in 0 until m) {
             if (pivot(i - 3, 3)) levels.add((i - 3) to far(bars[i - 3]))
+            // ใช้ EQH/EQL ชุดเดียวกับเส้นที่วาดบนกราฟด้วย
+            for (q in liqs) if (q.to == i - 1 && q.kind == (if (bull) "EQL" else "EQH")) levels.add(q.to to q.level)
             levels.removeAll { i - it.first > 120 }
             val hit = levels.filter { (far(bars[i]) - it.second) * d < 0 }
             val back = hit.filter { (bars[i].c - it.second) * d > 0 }
