@@ -1204,6 +1204,10 @@ class CaptureService : Service() {
         if (sp.getBoolean("f_sess", true)) lines.add("ช่วง: " + Sess.now() to gray)
         val ctxt = calcTxt
         if (ctxt != null) lines.add(ctxt to amber)
+        // ---- SMC Pro Max ----
+        val cyan = 0xFF00E5FF.toInt(); val pink = 0xFFE040FB.toInt()
+        val pm = if (parent == null) null
+            else ProMax.find(bars, all, htfZones, htf, parent.hi - dl, parent.lo - dl)
         if (pl != null && pm == null) {
             if (pl.grade == "-") lines.add("แผน: รอ confluence เพิ่ม (" + pl.score + "/" + pl.max + ")" to gray)
             else {
@@ -1213,10 +1217,6 @@ class CaptureService : Service() {
             }
         }
         lines.add("ประวัติ " + bars.size + " แท่ง · แกน ±" + String.format(java.util.Locale.US, "%.1f", axis.err) + "px" to gray)
-        // ---- SMC Pro Max ----
-        val cyan = 0xFF00E5FF.toInt(); val pink = 0xFFE040FB.toInt()
-        val pm = if (parent == null) null
-            else ProMax.find(bars, all, htfZones, htf, parent.hi - dl, parent.lo - dl)
         val pmLines = ArrayList<Pair<String, Int>>()
         pmLines.add(Mtf.guide(tf, parent) to Color.YELLOW)
         if (parent != null && htf == 0) pmLines.add(htfName + " โครงสร้างยังไม่ชัด" to gray)
