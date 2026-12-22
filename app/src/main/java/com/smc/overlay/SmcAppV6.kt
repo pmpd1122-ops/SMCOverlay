@@ -777,7 +777,7 @@ class CaptureService : Service() {
         Vision.setColors(sp.getInt("c_bull", 0), sp.getInt("c_bear", 0))
         top = sp.getFloat("top", .17f); bottom = sp.getFloat("bottom", .84f)
         axisX = sp.getFloat("axisX", .83f); swing = sp.getInt("swing", 2)
-        interval = sp.getLong("interval", 600L)
+        interval = sp.getLong("interval", 300L)
         fSig = sp.getBoolean("f_sig", true); fFvg = sp.getBoolean("f_fvg", true); fOb = sp.getBoolean("f_ob", true)
         fDm = sp.getBoolean("f_dm", true); fDash = sp.getBoolean("f_dash", true)
 
@@ -819,7 +819,7 @@ class CaptureService : Service() {
     private var lastFull: Bitmap? = null
     private var stable = 0
     private var drawn = false
-    private val needStable = 2   // จำนวนรอบ (≈ วินาที) ที่จอต้องนิ่งก่อนวาด
+    private val needStable = 1   // จำนวนรอบสแกนที่จอต้องนิ่งก่อนวาด
 
     private val tick = object : Runnable {
         override fun run() {
@@ -1033,7 +1033,7 @@ class CaptureService : Service() {
 
     private fun step() {
         if (switching) return
-        val refSec = sp.getInt("refresh", 20)
+        val refSec = sp.getInt("refresh", 5)
         if (drawn && refSec > 0 && SystemClock.elapsedRealtime() - drawnAt > refSec * 1000L) {
             // ซ่อนแค่เสี้ยววินาทีเพื่อถ่ายกราฟเปล่า แล้วโชว์ของเดิมระหว่างวิเคราะห์
             switching = true
@@ -1062,7 +1062,7 @@ class CaptureService : Service() {
             lastFull = full
             if (moved) {
                 stable = 0; drawn = false; lastSig = sig
-                show("SMC: กำลังเลื่อน… รอจอนิ่ง $needStable วิ")
+                show("SMC: กำลังเลื่อน… รอจอนิ่ง")
                 return
             }
             stable++
@@ -2193,11 +2193,11 @@ class MainActivity : ComponentActivity() {
         gap(s4)
         sub(s4, "รอบอัปเดตและความจำโซน", "ทุกกี่วินาทีให้อ่านกราฟใหม่ (โอเวอร์เลย์จะหายแวบหนึ่งตอนอัปเดต) แอปจำโซนไว้ในเครื่อง 24 ชม.")
         val rfTv = mono("", 13f, TEAL, true)
-        fun rfRefresh() { val v = sp.getInt("refresh", 20); rfTv.text = if (v == 0) "อัปเดตตอนจอเลื่อนเท่านั้น" else "อัปเดตทุก $v วินาที" }
+        fun rfRefresh() { val v = sp.getInt("refresh", 5); rfTv.text = if (v == 0) "อัปเดตตอนจอเลื่อนเท่านั้น" else "อัปเดตทุก $v วินาที" }
         rfRefresh()
         s4.addView(rfTv, lp(8))
         val rr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (v in listOf(0, 10, 20, 30, 60)) rr.addView(chip(if (v == 0) "ปิด" else "$v วิ") { sp.edit().putInt("refresh", v).apply(); rfRefresh() })
+        for (v in listOf(0, 5, 10, 20, 30, 60)) rr.addView(chip(if (v == 0) "ปิด" else "$v วิ") { sp.edit().putInt("refresh", v).apply(); rfRefresh() })
         s4.addView(rr, lp(8))
         s4.addView(chip("ล้างความจำโซน") {
             try { java.io.File(filesDir, "memory2.csv").delete() } catch (e: Throwable) { }
@@ -2324,7 +2324,7 @@ class MainActivity : ComponentActivity() {
         val bottom = Math.round(sp.getFloat("bottom", 0.84f) * 100)
         val axis = Math.round(sp.getFloat("axisX", 0.83f) * 100)
         val sw = sp.getInt("swing", 2)
-        val rf = sp.getInt("refresh", 20)
+        val rf = sp.getInt("refresh", 5)
         val htf = sp.getInt("htf_dir", 0)
         val htfTxt = if (htf == 0) "OFF" else (sp.getString("htf_name", "H1") ?: "H1") + (if (htf > 0) " ▲" else " ▼")
         var mem = 0
