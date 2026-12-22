@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "com.smc.overlay"
     compileSdk = 34
-    defaultConfig { applicationId = "com.smc.overlay"; minSdk = 30; targetSdk = 34; versionCode = 4; versionName = "1.3" }
+    defaultConfig { applicationId = "com.smc.overlay"; minSdk = 30; targetSdk = 34; versionCode = 8; versionName = "1.7" }
     // คีย์เดิมทุกครั้ง ติดตั้งทับได้ โปรไฟล์ในเครื่องไม่หาย
     signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
