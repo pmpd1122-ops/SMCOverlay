@@ -15,7 +15,9 @@ import java.net.URL
 object Lic {
     private const val BASE = "https://rnmyvetaezivneqnodno.supabase.co/rest/v1/rpc/"
     private const val KEY = "sb_publishable_eCFf8-tpS0wWja1ImcvzRQ_c-4_sPTz"
-    private var showing = false
+    private var owner: java.lang.ref.WeakReference<Activity>? = null
+    private var dialog: AlertDialog? = null
+    private var opened = false   // เด้งไปโหลดเองครั้งเดียวต่อการเปิดแอป
 
     private fun sp(c: Context) = c.getSharedPreferences("license", Context.MODE_PRIVATE)
     fun key(c: Context) = sp(c).getString("key", null)
@@ -64,15 +66,27 @@ object Lic {
         }.start()
     }
 
+    /** เช็กเวอร์ชันใหม่จากหน้าที่ยังไม่ได้เรียก guard */
+    fun checkUpdate(a: Activity) { Thread { update(a) }.start() }
+
+    /** ดึงข้อมูลรุ่นล่าสุด ถ้าออฟไลน์ใช้ค่าที่จำไว้ (ปิดเน็ตแล้วข้ามการบังคับอัปเดตไม่ได้) */
+    private fun latest(c: Context): String? {
+        val store = c.getSharedPreferences("release", Context.MODE_PRIVATE)
+        return try {
+            rpc("latest_release", JSONObject()).also { store.edit().putString("json", it).apply() }
+        } catch (e: Exception) { store.getString("json", null) }
+    }
+
     private fun update(a: Activity) {
         try {
-            val j = JSONObject(rpc("latest_release", JSONObject()))
+            val j = JSONObject(latest(a) ?: return)
             val mine = a.packageManager.getPackageInfo(a.packageName, 0).longVersionCode
             if (j.getLong("version_code") <= mine) return
             val force = j.optBoolean("force")
             a.runOnUiThread {
-                if (showing || a.isFinishing || a.isDestroyed) return@runOnUiThread
-                showing = true
+                if (a.isFinishing || a.isDestroyed) return@runOnUiThread
+                if (dialog?.isShowing == true && owner?.get() === a) return@runOnUiThread
+                if (force) a.stopService(Intent(a, CaptureService::class.java))
                 val d = AlertDialog.Builder(a)
                     .setTitle("มีเวอร์ชันใหม่ " + j.getString("version_name"))
                     .setMessage(j.optString("note"))
@@ -80,15 +94,20 @@ object Lic {
                     .setPositiveButton("อัปเดต", null)
                     .apply { if (!force) setNegativeButton("ภายหลัง", null) }
                     .create()
-                d.setOnDismissListener { showing = false }
+                dialog = d; owner = java.lang.ref.WeakReference(a)
                 d.show()
                 // ตั้งปุ่มเอง กล่องแบบบังคับจะไม่ปิดเมื่อกดอัปเดต
                 d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                    try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(j.getString("apk_url")))) }
-                    catch (e: Exception) { Toast.makeText(a, "เปิดลิงก์ไม่ได้", Toast.LENGTH_SHORT).show() }
+                    download(a, j.getString("apk_url"))
                     if (!force) d.dismiss()
                 }
+                if (force && !opened) { opened = true; download(a, j.getString("apk_url")) }
             }
         } catch (e: Exception) { }   // ยังไม่มีรุ่นใหม่ หรือออฟไลน์
+    }
+
+    private fun download(a: Activity, url: String) {
+        try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        catch (e: Exception) { Toast.makeText(a, "เปิดลิงก์ไม่ได้", Toast.LENGTH_SHORT).show() }
     }
 }

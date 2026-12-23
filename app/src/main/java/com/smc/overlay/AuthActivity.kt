@@ -21,6 +21,8 @@ class AuthActivity : Activity() {
         typeface = if (bold) Fonts.bold(context) else Fonts.regular(context)
     }
 
+    override fun onResume() { super.onResume(); Lic.checkUpdate(this) }
+
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         val editing = intent.getBooleanExtra("edit", false)
