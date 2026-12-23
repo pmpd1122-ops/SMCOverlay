@@ -1051,6 +1051,13 @@ class CaptureService : Service() {
                 if (sp.getBoolean("f_alert", true)) alert("MT5Z: ข่าวสำคัญใกล้ออก", nl.text)
             }
         }
+        Group.poll(this, Mtf.symbol)
+        val gl = Group.lines(Mtf.symbol).firstOrNull()
+        val gk = gl?.alertKey
+        if (gl != null && gk != null && gk != sp.getString("group_alert", "")) {
+            sp.edit().putString("group_alert", gk).apply()
+            if (sp.getBoolean("f_alert", true)) alert("MT5Z: จุดเข้าจากกลุ่ม " + Mtf.symbol, gl.text)
+        }
         val refSec = sp.getInt("refresh", 5)
         if (drawn && refSec > 0 && SystemClock.elapsedRealtime() - drawnAt > refSec * 1000L) {
             // ซ่อนแค่เสี้ยววินาทีเพื่อถ่ายกราฟเปล่า แล้วโชว์ของเดิมระหว่างวิเคราะห์
@@ -1116,7 +1123,8 @@ class CaptureService : Service() {
             if (c.bull) MBar(bb, hi, lo, bt) else MBar(bt, hi, lo, bb)
         }
         val manual = (sp.getString("tf_manual", "") ?: "").takeIf { it in Mtf.all } ?: ""
-        val tf = if (manual != "") manual else Mtf.read(full)
+        val read = Mtf.read(full)      // อ่านชื่อคู่เงินด้วย
+        val tf = if (manual != "") manual else read
         if (tf == null) { show("SMC: อ่าน TF ไม่ได้ กดปุ่ม TF ในเมนูเพื่อเลือกเอง"); stable = 0; return }
         if (tf != sp.getString("mem_tf", "")) {      // เปลี่ยน TF: ไม่เอาแท่งคนละ TF มาปนกัน
             Memory.bars.clear(); firstRun = true
@@ -1364,6 +1372,11 @@ class CaptureService : Service() {
         if (ctxt != null) smart.add(ctxt to amber)
         val news = if (sp.getBoolean("f_news", true)) News.status() else null
         if (news != null) smart.add(1, news.text to news.color)
+        if (sp.getBoolean("f_share", true)) {
+            if (pm != null && pm.step == 4 && pm.exitAt < 0 && pm.entryAt >= bars.size - 3)
+                Group.report(this, sp, Mtf.symbol, tf, pm.bull, pm.entry + dl, pm.sl + dl, pm.tp1 + dl)
+        }
+        Group.lines(Mtf.symbol).forEachIndexed { k, l -> smart.add(1 + k, l.text to l.color) }
         val open = past?.takeIf { it.exitAt < 0 && !it.state.startsWith("ถึง TP2") }
         if (open != null) smart.add(1, "สับแล้ว (ย้อนหลัง) SL " + f(open.sl) + " · TP " + f(open.tp1) + " / " + f(open.tp2) to gray)
         val pastItems = if (open == null) emptyList() else listOf(
@@ -2186,6 +2199,7 @@ class MainActivity : ComponentActivity() {
         toggleRow(s3, "แดชบอร์ด (เทรนด์ · แผน)", "f_dash")
         toggleRow(s3, "สภาพคล่อง EQH / EQL", "f_liq")
         toggleRow(s3, "ข่าว USD สำคัญ", "f_news")
+        toggleRow(s3, "ส่งจุดเข้าให้กลุ่ม (คู่เงิน TF ราคา ไม่ส่งภาพ)", "f_share")
         fun spTxt() = "สเปรดสำหรับ SL ฝั่ง SELL: " + String.format(java.util.Locale.US, "%.2f", sp.getFloat("spread", 0.30f))
         val spTv = label(spTxt(), 13f, TXT, false)
         s3.addView(spTv, lp(8))

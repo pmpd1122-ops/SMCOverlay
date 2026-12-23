@@ -20,11 +20,16 @@ object Mtf {
     private val parents = mapOf("M5" to listOf("H1", "M15"), "M1" to listOf("M5"))
     private val ocr by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
+    /** คู่เงินที่อ่านเจอล่าสุด (ตัดตัวต่อท้ายบัญชีออก เช่น XAUUSDc -> XAUUSD) */
+    @Volatile var symbol = ""
+    private val symRx = Regex("\\b([A-Z]{3}(USD|JPY|EUR|GBP|CHF|CAD|AUD|NZD))[A-Za-z.]{0,3}")
+
     /** อ่าน TF จากส่วนบนของจอ MT5 (เรียกจากเธรดเบื้องหลังเท่านั้น) */
     fun read(full: Bitmap): String? = try {
         val top = Bitmap.createBitmap(full, 0, 0, full.width, full.height * 14 / 100)
         val res = Tasks.await(ocr.process(InputImage.fromBitmap(top, 0)))
         val rx = Regex("\\b(W1|D1|H4|H1|M15|M5|M3|M1)\\b")
+        symbol = res.textBlocks.flatMap { it.lines }.firstNotNullOfOrNull { symRx.find(it.text)?.groupValues?.get(1) } ?: ""
         res.textBlocks.flatMap { it.lines }.sortedBy { it.boundingBox?.top ?: 0 }
             .firstNotNullOfOrNull { rx.find(it.text)?.value }
     } catch (e: Throwable) { null }
