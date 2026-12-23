@@ -13,22 +13,30 @@ data class Setup(
 )
 
 object ProMax {
-    private const val SPREAD = 0.30   // ดอลลาร์ เผื่อ spread ที่จุด SL
+    private const val ATR_K = 0.2     // ค่าเผื่อ SL เป็นสัดส่วนของ ATR14
     private const val BE = 5.0        // กันหน้าทุนเมื่อกำไรเกินค่านี้ (500 จุด แบบ 2 ทศนิยม)
 
-    fun find(bars: List<Bar>, sigs: List<Signal>, zones: List<Zone>, htf: Int, hi: Double, lo: Double, liqs: List<Liq> = emptyList()): Setup? {
-        val a = side(bars, sigs, zones, true, htf, hi, lo, liqs)
-        val b = side(bars, sigs, zones, false, htf, hi, lo, liqs)
+    fun find(bars: List<Bar>, sigs: List<Signal>, zones: List<Zone>, htf: Int, hi: Double, lo: Double, liqs: List<Liq> = emptyList(), spread: Double = 0.30): Setup? {
+        val a = side(bars, sigs, zones, true, htf, hi, lo, liqs, spread)
+        val b = side(bars, sigs, zones, false, htf, hi, lo, liqs, spread)
         return listOfNotNull(a, b).filter { htf == 0 || it.bull == (htf > 0) }.maxByOrNull { it.sweepAt }
     }
 
-    private fun side(bars: List<Bar>, sigs: List<Signal>, zones: List<Zone>, bull: Boolean, htf: Int, hi: Double, lo: Double, liqs: List<Liq>): Setup? {
+    private fun side(bars: List<Bar>, sigs: List<Signal>, zones: List<Zone>, bull: Boolean, htf: Int, hi: Double, lo: Double, liqs: List<Liq>, spread: Double): Setup? {
         val m = bars.size - 1          // แท่งสุดท้ายยังไม่ปิด
         val d = if (bull) 1.0 else -1.0
         fun far(b: Bar) = if (bull) b.l else b.h      // ฝั่งที่ถูกกวาด
         fun pivot(p: Int, k: Int) = p >= k && p + k < m &&
             (1..k).all { (far(bars[p - it]) - far(bars[p])) * d > 0 && (far(bars[p + it]) - far(bars[p])) * d > 0 }
 
+        // ATR14 ถึงแท่ง i (ไม่ใช้แท่งหลังจากนั้น SL จึงไม่เปลี่ยนย้อนหลัง)
+        fun atr(i: Int) = (maxOf(1, i - 13)..i).map {
+            val x = bars[it]; val pc = bars[it - 1].c
+            maxOf(x.h - x.l, Math.abs(x.h - pc), Math.abs(x.l - pc))
+        }.let { if (it.isEmpty()) 0.0 else it.average() }
+        // SELL ปิดที่ราคา Ask ส่วนกราฟเป็น Bid จึงต้องบวกสเปรด
+        val ask = if (bull) 0.0 else spread
+        fun buf(i: Int) = ATR_K * atr(i) + ask
         // กวาดต้องแตะโซน OB/DZ/SZ ของ HTF ถึงจะสับ
         fun inZone(i: Int) = zones.any {
             it.kind != "FVG" && it.bull == bull && it.from < i && bars[i].l <= it.top && bars[i].h >= it.bottom
@@ -69,12 +77,12 @@ object ProMax {
         if (s < 0 || m - s > 60) {
             if (c < 0 || m - c > 60) return null
             val w = far(bars[c])
-            return Setup(bull, 1, c, -1, 0.0, w - d * SPREAD, 0.0, 0.0, "กวาดแล้วแต่รีเจคไม่แรง", cLevel, w)
+            return Setup(bull, 1, c, -1, 0.0, w - d * buf(c), 0.0, 0.0, "กวาดแล้วแต่รีเจคไม่แรง", cLevel, w)
         }
 
         val ext = far(bars[s])
         val trendOk = htf != 0 && bull == (htf > 0)   // ข้อ 1: โครงสร้างจาก HTF
-        val sl = ext - d * SPREAD
+        val sl = ext - d * buf(s)
         fun hit(b: Bar, v: Double) = (far(b) - v) * d <= 0
         fun wait(step: Int, t: String) = Setup(bull, step, s, -1, 0.0, sl, 0.0, 0.0, t, swept, ext)
 
@@ -112,7 +120,7 @@ object ProMax {
             val best = if (bull) b.h else b.l
             if (i - 2 >= e) { val v = if (bull) bars[i - 2].h else bars[i - 2].l; if ((v - run) * d > 0) run = v }
             val stop = if (safe) entry else sl
-            if (hit(b, stop)) {
+            if ((far(b) - d * ask - stop) * d <= 0) {
                 state = if (got1) "โดด: จบหลัง TP1" else if (safe) "โดด: ที่ทุน" else "โดด: แตะ SL"
                 exitAt = i; exit = stop; break
             }

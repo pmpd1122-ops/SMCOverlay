@@ -618,7 +618,8 @@ object Vision {
 }
 
 data class Item(val x1: Float, val x2: Float, val y: Float, val label: String, val color: Int)
-data class Box(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val label: String, val color: Int)
+data class Box(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val label: String, val color: Int,
+               val extra: String = "", val extraColor: Int = 0)
 data class Dash(val x: Float, val y: Float, val w: Float, val lines: List<Pair<String, Int>>)
 
 class OverlayView(ctx: Context) : View(ctx) {
@@ -683,6 +684,14 @@ class OverlayView(ctx: Context) : View(ctx) {
             c.drawRect(b.x1, t, b.x2, bt, fill)
             c.drawRect(b.x1, t, b.x2, bt, edge)
             c.drawText(b.label, b.x1 + 6, t + 22, small)
+            if (b.extra.isNotEmpty()) {
+                val y = maxOf(t, cl?.top ?: t) + 52
+                if (y <= bt) {
+                    c.save(); c.clipRect(b.x1, t, b.x2, bt)
+                    small.color = b.extraColor; c.drawText(b.extra, b.x1 + 6, y, small)
+                    c.restore()
+                }
+            }
         }
         for (it in items) {
             line.color = it.color; txt.color = it.color
@@ -1033,6 +1042,15 @@ class CaptureService : Service() {
 
     private fun step() {
         if (switching) return
+        if (sp.getBoolean("f_news", true)) {
+            News.refresh(sp)
+            val nl = News.status()
+            val key = nl.alertKey
+            if (key != null && key != sp.getString("news_key", "")) {
+                sp.edit().putString("news_key", key).apply()
+                if (sp.getBoolean("f_alert", true)) alert("MT5Z: ข่าวสำคัญใกล้ออก", nl.text)
+            }
+        }
         val refSec = sp.getInt("refresh", 5)
         if (drawn && refSec > 0 && SystemClock.elapsedRealtime() - drawnAt > refSec * 1000L) {
             // ซ่อนแค่เสี้ยววินาทีเพื่อถ่ายกราฟเปล่า แล้วโชว์ของเดิมระหว่างวิเคราะห์
@@ -1271,7 +1289,8 @@ class CaptureService : Service() {
         // ---- SMC Pro Max ----
         val cyan = sp.getInt("c_buy", 0xFF00E5FF.toInt()); val pink = sp.getInt("c_sell", 0xFFE040FB.toInt())
         val found = if (parent == null) null
-            else ProMax.find(bars, all, htfZones, htf, parent.hi - dl, parent.lo - dl, Signals.liquidity(bars, swing))
+            else ProMax.find(bars, all, htfZones, htf, parent.hi - dl, parent.lo - dl, Signals.liquidity(bars, swing),
+                sp.getFloat("spread", 0.30f).toDouble())
         // เรียลไทม์เท่านั้น: รับจุดสับตอนแท่งเพิ่งปิด จุดเก่าที่เพิ่งมาเจอไม่วาด
         val pm = found?.takeIf { it.step < 4 || isLive(tf, it, it.entry + dl, bars.size) }
         if (pl != null && pm == null) {
@@ -1343,6 +1362,8 @@ class CaptureService : Service() {
         }
         smart.add("ราคา " + f(price) + " · " + zoneTxt to gray)
         if (ctxt != null) smart.add(ctxt to amber)
+        val news = if (sp.getBoolean("f_news", true)) News.status() else null
+        if (news != null) smart.add(1, news.text to news.color)
         val open = past?.takeIf { it.exitAt < 0 && !it.state.startsWith("ถึง TP2") }
         if (open != null) smart.add(1, "สับแล้ว (ย้อนหลัง) SL " + f(open.sl) + " · TP " + f(open.tp1) + " / " + f(open.tp2) to gray)
         val pastItems = if (open == null) emptyList() else listOf(
@@ -1408,7 +1429,7 @@ class CaptureService : Service() {
                 htfName + " " + it.kind + (if (it.kind == "DZ" || it.kind == "SZ") " " + (1 + htfZones.count { o ->
                     o.kind == it.kind && Math.abs((o.top + o.bottom) / 2 - price) < Math.abs((it.top + it.bottom) / 2 - price) }) else ""), if (it.bull) up else down)
         }
-        show(items + pastItems + pmItems + pmSweep + pmEntry + pmExit, htfBoxes + boxes + blindBox(), dash, clipR, "")
+        show(items + pastItems + pmItems + pmSweep + pmEntry + pmExit, htfBoxes + boxes + blindBox().map { if (news == null) it else it.copy(extra = news.text, extraColor = news.color) }, dash, clipR, "")
         drawn = true; stable = 0; drawnAt = SystemClock.elapsedRealtime()
         if (drawnAt - lastSave > 15000) { saveMem(); lastSave = drawnAt }
     }
@@ -2164,6 +2185,13 @@ class MainActivity : ComponentActivity() {
         toggleRow(s3, "Demand / Supply (DZ / SZ)", "f_dm")
         toggleRow(s3, "แดชบอร์ด (เทรนด์ · แผน)", "f_dash")
         toggleRow(s3, "สภาพคล่อง EQH / EQL", "f_liq")
+        toggleRow(s3, "ข่าว USD สำคัญ", "f_news")
+        fun spTxt() = "สเปรดสำหรับ SL ฝั่ง SELL: " + String.format(java.util.Locale.US, "%.2f", sp.getFloat("spread", 0.30f))
+        val spTv = label(spTxt(), 13f, TXT, false)
+        s3.addView(spTv, lp(8))
+        val spRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (v in listOf(0.15f, 0.30f, 0.50f, 0.80f)) spRow.addView(chip(String.format(java.util.Locale.US, "%.2f", v)) { sp.edit().putFloat("spread", v).apply(); spTv.text = spTxt() })
+        s3.addView(spRow, lp(0))
         toggleRow(s3, "ช่วงตลาด เอเชีย/ลอนดอน/นิวยอร์ก", "f_sess")
         toggleRow(s3, "ปุ่มลอย SMC / โซน / แผง (ลากย้ายได้)", "f_bar")
         gap(s3)
