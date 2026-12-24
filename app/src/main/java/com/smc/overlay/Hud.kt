@@ -73,13 +73,13 @@ class HudView(ctx: Context) : View(ctx) {
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec)
-        setMeasuredDimension(w, w + d(28f).toInt())
+        setMeasuredDimension(w, w + d(56f).toInt())
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         cx = w / 2f
-        cy = d(28f) + (h - d(28f)) / 2f
-        r = Math.min(w.toFloat(), h - d(28f)) / 2f - d(6f)
+        cy = h / 2f
+        r = Math.min(w.toFloat(), h - d(56f)) / 2f - d(6f)
         // วงในสุดต้องอยู่นอกปุ่มกลาง (รัศมีปุ่ม 82dp)
         val inner = d(90f)
         radii = FloatArray(rings.size) { inner + (rings[it].k - 72f) / 77f * (r - inner) }
@@ -90,6 +90,7 @@ class HudView(ctx: Context) : View(ctx) {
                 color = g.color
                 strokeWidth = g.w * r / 150f
                 pathEffect = DashPathEffect(FloatArray(g.dash.size) { g.dash[it] * scale }, 0f)
+                setShadowLayer(d(8f), 0f, 0f, g.color)
             }
         }
         clip.reset(); clip.addCircle(cx, cy, r, Path.Direction.CW)
@@ -135,6 +136,16 @@ class HudView(ctx: Context) : View(ctx) {
         }
         c.restore()
 
+        // แสงเรืองรอบปุ่มกลาง
+        val pulse = (Math.sin(clock * 2.5) * 0.5 + 0.5).toFloat()
+        val edge = if (online) 0xFFFF3D6E.toInt() else G
+        line.strokeWidth = d(3f)
+        line.color = edge
+        line.setShadowLayer(d(14f) + d(10f) * pulse, 0f, 0f, edge)
+        c.drawCircle(cx, cy, d(83f), line)
+        c.drawCircle(cx, cy, d(83f), line)
+        line.clearShadowLayer()
+
         // เส้นประจำแต่ละชั้น
         line.strokeWidth = d(0.7f)
         line.color = 0x597FFFD4
@@ -151,7 +162,9 @@ class HudView(ctx: Context) : View(ctx) {
 
         code.textSize = d(12f); code.color = G
         code.alpha = 150 + (105 * Math.abs(Math.sin(clock * 2.0))).toInt()
+        code.setShadowLayer(d(8f), 0f, 0f, G)
         c.drawText(if (online) "> SCANNING CHART..._" else "> SYSTEM READY_", cx, d(16f), code)
+        code.clearShadowLayer()
 
         postInvalidateOnAnimation()
     }
