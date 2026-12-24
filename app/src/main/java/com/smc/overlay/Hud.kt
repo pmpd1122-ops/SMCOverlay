@@ -4,9 +4,10 @@ import android.app.Dialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Path
 import android.graphics.Paint
 import android.graphics.RadialGradient
-import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -25,129 +26,133 @@ import android.view.WindowManager
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
-import android.content.res.ColorStateList
 
-/** เรดาร์ HUD หมุนได้ ใช้เป็นหน้าตาหลักของหน้าแรก */
+/** วงแหวนแฮกเกอร์ 12 ชั้น พื้นใส มีโค้ดลอยเฉพาะในวง */
 class HudView(ctx: Context) : View(ctx) {
     var online = false
     var title = "STANDBY"
     var sub = ""
 
-    private val t0 = SystemClock.uptimeMillis()
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-    }
+    private var last = SystemClock.uptimeMillis()
+    private var t = 0f          // เวลาของแอนิเมชัน เดินเร็วขึ้นตอนสแกน
+    private var clock = 0f
     private fun d(v: Float) = v * resources.displayMetrics.density
+
+    private val G = 0xFF3DFFA0.toInt()
+    private val C = 0xFF00E5FF.toInt()
+    private val V = 0xFF7C5CFF.toInt()
+
+    /** k = รัศมีในแบบ (72..149), sec = วินาทีต่อรอบ (ติดลบ = หมุนกลับ), dash หน่วยเดียวกับ k */
+    private class Ring(val k: Float, val w: Float, val color: Int, val sec: Float, val dash: FloatArray)
+    private val rings = listOf(
+        Ring(149f, 1f, V, -25f, floatArrayOf(200f, 30f, 4f, 30f)),
+        Ring(145f, 7f, G, 40f, floatArrayOf(1f, 8f)),
+        Ring(138f, 4f, V, 11f, floatArrayOf(60f, 229f)),
+        Ring(132f, 2f, C, -14f, floatArrayOf(120f, 40f, 12f, 40f, 60f, 60f)),
+        Ring(119f, 9f, G, 9f, floatArrayOf(3f, 3f, 3f, 3f, 3f, 60f)),
+        Ring(111f, 5f, C, -18f, floatArrayOf(2f, 10f)),
+        Ring(104f, 3f, G, -6f, floatArrayOf(180f, 147f)),
+        Ring(96f, 2f, V, 7f, floatArrayOf(40f, 20f, 8f, 20f)),
+        Ring(78f, 3f, C, -5f, floatArrayOf(90f, 73f)),
+        Ring(72f, 4f, G, 3f, floatArrayOf(2f, 5f))
+    )
+    private var paints = emptyList<Paint>()
+    private var radii = FloatArray(0)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val code = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE; textAlign = Paint.Align.CENTER }
+    private val clip = Path()
+    private val hex = Path()
+    private var cx = 0f
+    private var cy = 0f
+    private var r = 0f
+    private var bg: RadialGradient? = null
+    private val words = arrayOf("0x7F3A", "1011", "SCAN()", "BOS", "FVG", "CHoCH", "0110", ">_ OK", "LQ++", "if(MSS)", "4E:A9", "SMC.run")
+    private val colSec = floatArrayOf(9f, 13f, 11f, 14f, 10f, 12f)
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec)
-        setMeasuredDimension(w, (w * 0.95f).toInt())
+        setMeasuredDimension(w, w + d(28f).toInt())
     }
-
-    override fun onDraw(c: Canvas) {
-        val w = width.toFloat(); val h = height.toFloat()
-        val cx = w / 2f; val cy = h / 2f
-        val r = Math.min(w, h) / 2f - d(8f)
-        val t = (SystemClock.uptimeMillis() - t0) / 1000f
-        val main = if (online) 0xFF00E5FF.toInt() else 0xFF7C5CFF.toInt()
-        val glow = if (online) 0x3322D3B6 else 0x223B82F6
-        val spd = if (online) 1f else 0.35f
-
-        // แสงกลาง
-        fill.shader = RadialGradient(cx, cy, r, glow, 0x00000000, Shader.TileMode.CLAMP)
-        c.drawCircle(cx, cy, r, fill)
-        fill.shader = null
-
-        // วงแหวน
-        ring.strokeWidth = d(1f)
-        ring.color = (main and 0x00FFFFFF) or 0x55000000
-        c.drawCircle(cx, cy, r, ring)
-        c.drawCircle(cx, cy, r * 0.80f, ring)
-        c.drawCircle(cx, cy, r * 0.58f, ring)
-
-        // เส้นกากบาทจาง
-        ring.strokeWidth = d(0.8f)
-        ring.color = 0x2222D3B6
-        c.drawLine(cx - r, cy, cx + r, cy, ring)
-        c.drawLine(cx, cy - r, cx, cy + r, ring)
-
-        // ขีดสเกลหมุน
-        ring.color = main
-        ring.strokeWidth = d(1.2f)
-        val rot = t * 22f * spd
-        for (i in 0 until 90) {
-            val a = Math.toRadians((i * 4f + rot).toDouble())
-            val len = if (i % 5 == 0) d(11f) else d(5f)
-            val ca = Math.cos(a).toFloat(); val sa = Math.sin(a).toFloat()
-            c.drawLine(cx + (r - len) * ca, cy + (r - len) * sa, cx + r * ca, cy + r * sa, ring)
-        }
-
-        // ส่วนโค้งหมุน
-        ring.strokeWidth = d(3f)
-        val r2 = r * 0.80f
-        val rc2 = RectF(cx - r2, cy - r2, cx + r2, cy + r2)
-        c.drawArc(rc2, (t * 90f * spd) % 360f, 75f, false, ring)
-        c.drawArc(rc2, (t * 90f * spd + 180f) % 360f, 28f, false, ring)
-        val r3 = r * 0.58f
-        val rc3 = RectF(cx - r3, cy - r3, cx + r3, cy + r3)
-        ring.color = if (online) 0xFF7C5CFF.toInt() else 0xFF00E5FF.toInt()
-        c.drawArc(rc3, (-t * 140f * spd) % 360f, 100f, false, ring)
-
-        // ลำแสงกวาด (เฉพาะตอนทำงาน)
-        if (online) {
-            fill.color = 0x2622D3B6
-            c.drawArc(rc2, (t * 120f) % 360f, 40f, true, fill)
-        }
-
-        postInvalidateOnAnimation()
-    }
-}
-
-/** ตัวอักษรไหลลงแบบ Matrix เป็นพื้นหลัง */
-class MatrixRainView(ctx: Context) : View(ctx) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE }
-    private val glyphs = "01{}[]<>/\\#\$%&=+*ABCDEF".toCharArray()
-    private var cols = 0
-    private var ys = FloatArray(0)
-    private var spd = FloatArray(0)
-    private val rnd = java.util.Random(7)
-    private var last = SystemClock.uptimeMillis()
-    private var tick = 0
-    private fun d(v: Float) = v * resources.displayMetrics.density
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        val cw = d(13f)
-        cols = Math.max(1, (w / cw).toInt())
-        ys = FloatArray(cols) { rnd.nextFloat() * h }
-        spd = FloatArray(cols) { d(40f) + rnd.nextFloat() * d(90f) }
+        cx = w / 2f
+        cy = d(28f) + (h - d(28f)) / 2f
+        r = Math.min(w.toFloat(), h - d(28f)) / 2f - d(6f)
+        // วงในสุดต้องอยู่นอกปุ่มกลาง (รัศมีปุ่ม 82dp)
+        val inner = d(90f)
+        radii = FloatArray(rings.size) { inner + (rings[it].k - 72f) / 77f * (r - inner) }
+        paints = rings.mapIndexed { i, g ->
+            val scale = radii[i] / g.k
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                color = g.color
+                strokeWidth = g.w * r / 150f
+                pathEffect = DashPathEffect(FloatArray(g.dash.size) { g.dash[it] * scale }, 0f)
+            }
+        }
+        clip.reset(); clip.addCircle(cx, cy, r, Path.Direction.CW)
+        hex.reset()
+        val hr = inner + (88f - 72f) / 77f * (r - inner)
+        for (i in 0 until 6) {
+            val a = Math.toRadians(i * 60.0 - 90.0)
+            val x = cx + hr * Math.cos(a).toFloat(); val y = cy + hr * Math.sin(a).toFloat()
+            if (i == 0) hex.moveTo(x, y) else hex.lineTo(x, y)
+        }
+        hex.close()
+        bg = RadialGradient(cx, cy, Math.max(1f, r), 0x660B3A2A, 0x3302100C, Shader.TileMode.CLAMP)
+    }
+
+    private fun spin(c: Canvas, sec: Float, draw: () -> Unit) {
+        c.save()
+        c.rotate((t / sec * 360f) % 360f, cx, cy)
+        draw()
+        c.restore()
     }
 
     override fun onDraw(c: Canvas) {
-        if (cols == 0) return
         val now = SystemClock.uptimeMillis()
         val dt = Math.min(0.05f, (now - last) / 1000f)
         last = now
-        tick++
-        val cw = d(13f); val ch = d(14f)
-        val h = height.toFloat()
-        p.textSize = d(12f)
-        for (i in 0 until cols) {
-            ys[i] += spd[i] * dt
-            if (ys[i] - ch * 10f > h) { ys[i] = 0f; spd[i] = d(40f) + rnd.nextFloat() * d(90f) }
-            for (k in 0 until 10) {
-                val y = ys[i] - k * ch
-                if (y < 0f || y > h) continue
-                val idx = (i * 31 + (y / ch).toInt() * 17 + tick / 7 + k) % glyphs.size
-                p.color = if (k == 0) 0xFFB8FFF1.toInt()
-                else ((255 - k * 24).coerceAtLeast(0) shl 24) or 0x0022D3B6
-                c.drawText(glyphs, idx, 1, i * cw, y, p)
-            }
+        clock += dt
+        t += dt * (if (online) 4.5f else 1f)
+
+        // พื้นจางในวง + โค้ดลอยขึ้น (ตัดขอบให้อยู่ในวงเท่านั้น)
+        fill.shader = bg
+        c.drawCircle(cx, cy, r, fill)
+        fill.shader = null
+        c.save()
+        c.clipPath(clip)
+        code.textSize = d(11f)
+        code.color = (G and 0x00FFFFFF) or 0x55000000
+        val lh = d(28f)
+        val span = r * 2f + lh * 9f
+        for (i in colSec.indices) {
+            val x = cx - r + r * 2f * (i + 0.5f) / colSec.size
+            val top = cy + r - ((clock / colSec[i] + i * 0.37f) % 1f) * span
+            for (k in 0 until 9) c.drawText(words[(i * 5 + k * 7) % words.size], x, top + k * lh, code)
         }
+        c.restore()
+
+        // เส้นประจำแต่ละชั้น
+        line.strokeWidth = d(0.7f)
+        line.color = 0x597FFFD4
+        for (rr in radii) c.drawCircle(cx, cy, rr, line)
+
+        for (i in rings.indices) spin(c, rings[i].sec) { c.drawCircle(cx, cy, radii[i], paints[i]) }
+
+        // หกเหลี่ยม + ลำแสงกวาด
+        line.strokeWidth = d(1f); line.color = (C and 0x00FFFFFF) or 0x99000000.toInt()
+        spin(c, 20f) { c.drawPath(hex, line) }
+        val sr = radii[6]
+        fill.color = 0x333DFFA0
+        spin(c, 4f) { c.drawArc(cx - sr, cy - sr, cx + sr, cy + sr, -90f, 45f, true, fill) }
+
+        code.textSize = d(12f); code.color = G
+        code.alpha = 150 + (105 * Math.abs(Math.sin(clock * 2.0))).toInt()
+        c.drawText(if (online) "> SCANNING CHART..._" else "> SYSTEM READY_", cx, d(16f), code)
+
         postInvalidateOnAnimation()
     }
 }
@@ -172,10 +177,8 @@ class ScanDialog(
     private val done = ArrayList<String>()
     private var term: TextView? = null
     private var fillBar: View? = null
-    private var pct: TextView? = null
     private var title: TextView? = null
     private var barW = 0
-    private var ringView: ScanRing? = null
     private val GREEN = 0xFF4ADE80.toInt()
     private val TEAL = 0xFF00E5FF.toInt()
     private val GRAY = 0xFFB6C2D0.toInt()
@@ -194,48 +197,43 @@ class ScanDialog(
 
         val screenW = ctx.resources.displayMetrics.widthPixels
         val cardW = (screenW * 0.88f).toInt()
-        barW = cardW - d(40)
 
-        val root = FrameLayout(ctx).apply {
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                setColor(0xF2030F0C.toInt()); cornerRadius = d(10).toFloat(); setStroke(d(1), 0xAA27FF9A.toInt())
+                setColor(0xF51C2028.toInt()); cornerRadius = d(22).toFloat(); setStroke(d(1), 0x22FFFFFF)
             }
             clipToOutline = true
         }
-        root.addView(MatrixRainView(ctx).apply { alpha = 0.22f }, FrameLayout.LayoutParams(-1, -1))
+        title = TextView(ctx).apply {
+            text = "กำลังเริ่มสแกน"; textSize = 17f; setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            setPadding(d(16), d(18), d(16), d(12))
+        }
+        root.addView(title, LinearLayout.LayoutParams(-1, -2))
 
-        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(d(20), d(18), d(20), 0) }
-
-        // วงเป้าเล็ง + เปอร์เซ็นต์
-        ringView = ScanRing(ctx)
-        col.addView(ringView, LinearLayout.LayoutParams(-1, d(190)))
-        title = mono("SCANNING", 15f, GREEN, true).apply { letterSpacing = 0.35f; gravity = Gravity.CENTER }
-        col.addView(title, LinearLayout.LayoutParams(-1, -2))
-        col.addView(mono("MT5Z // SMC ENGINE", 11f, 0xFF6F8F88.toInt(), false).apply { gravity = Gravity.CENTER },
-            LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, d(12)) })
-
-        // เทอร์มินัล
         term = mono("", 12f, GRAY, false).apply {
             setPadding(d(12), d(10), d(12), d(10))
             minHeight = d(214)
             setLineSpacing(0f, 1.15f)
-            background = GradientDrawable().apply {
-                setColor(0xCC000000.toInt()); cornerRadius = d(4).toFloat(); setStroke(d(1), 0x6627FF9A)
-            }
+            background = GradientDrawable().apply { setColor(0xFF020C08.toInt()); cornerRadius = d(12).toFloat() }
         }
-        col.addView(term, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, d(14)) })
+        root.addView(term, LinearLayout.LayoutParams(-1, -2).apply { setMargins(d(14), 0, d(14), 0) })
 
-        // ปุ่มยกเลิกแบบ iOS
-        val divider = View(ctx).apply { setBackgroundColor(0x33FFFFFF) }
-        col.addView(divider, LinearLayout.LayoutParams(-1, d(1)).apply { setMargins(-d(20), 0, -d(20), 0) })
+        barW = cardW - d(28)
+        val track = FrameLayout(ctx).apply { setBackgroundColor(0x22FFFFFF) }
+        fillBar = View(ctx).apply { setBackgroundColor(0xFF3DFFA0.toInt()) }
+        track.addView(fillBar, FrameLayout.LayoutParams(0, -1))
+        root.addView(track, LinearLayout.LayoutParams(-1, d(4)).apply { setMargins(d(14), d(14), d(14), d(14)) })
+
+        root.addView(View(ctx).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, d(1)))
         val cancel = TextView(ctx).apply {
-            text = "ยกเลิก"; textSize = 16f; setTextColor(0xFF7C5CFF.toInt()); gravity = Gravity.CENTER
+            text = "ยกเลิก"; textSize = 17f; setTextColor(0xFFFF6B8A.toInt()); gravity = Gravity.CENTER
             setPadding(0, d(13), 0, d(13))
             setOnClickListener { cancelNow() }
         }
-        col.addView(cancel, LinearLayout.LayoutParams(-1, -2))
+        root.addView(cancel, LinearLayout.LayoutParams(-1, -2))
 
-        root.addView(col, FrameLayout.LayoutParams(-1, -2))
         dialog.setContentView(root)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -303,8 +301,6 @@ class ScanDialog(
             lp.width = (barW * f).toInt()
             fb.layoutParams = lp
         }
-        pct?.text = (f * 100).toInt().toString() + "%"
-        ringView?.let { it.progress = f; it.invalidate() }
     }
 
     private fun finish() {
@@ -332,33 +328,5 @@ class ScanDialog(
         cancelled = true
         h.removeCallbacksAndMessages(null)
         try { dlg?.dismiss() } catch (e: Throwable) { }
-    }
-}
-
-/** วงแหวนสแกนสไตล์แฮกเกอร์ หมุนตลอด แสดงความคืบหน้าและเปอร์เซ็นต์ */
-class ScanRing(ctx: Context) : View(ctx) {
-    var progress = 0f
-    private val green = 0xFF27FF9A.toInt()
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val t0 = SystemClock.uptimeMillis()
-
-    override fun onDraw(c: Canvas) {
-        val cx = width / 2f; val cy = height / 2f
-        val r = Math.min(width, height) / 2f * 0.94f
-        val t = (SystemClock.uptimeMillis() - t0) / 1000f
-        fun arc(k: Float, start: Float, sweep: Float, w: Float, color: Int) {
-            p.style = Paint.Style.STROKE; p.strokeWidth = r * w; p.color = color
-            c.drawArc(RectF(cx - r * k, cy - r * k, cx + r * k, cy + r * k), start, sweep, false, p)
-        }
-        for (i in 0 until 60) arc(1f, i * 6f + t * 20f, 1.5f, 0.06f, 0x8827FF9A.toInt())
-        arc(0.84f, 0f, 360f, 0.09f, 0xFF123F34.toInt())
-        arc(0.84f, -90f, 360f * progress, 0.09f, green)
-        arc(0.68f, -t * 140f, 110f, 0.02f, 0xFF00E5FF.toInt())
-        arc(0.68f, -t * 140f + 180f, 40f, 0.02f, 0xFF00E5FF.toInt())
-        arc(0.54f, t * 90f, 60f, 0.015f, green)
-        p.style = Paint.Style.FILL; p.color = Color.WHITE; p.textAlign = Paint.Align.CENTER
-        p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); p.textSize = r * 0.34f
-        c.drawText((progress * 100).toInt().toString() + "%", cx, cy + r * 0.12f, p)
-        postInvalidateOnAnimation()
     }
 }

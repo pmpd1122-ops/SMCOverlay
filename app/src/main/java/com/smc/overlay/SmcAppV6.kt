@@ -2409,8 +2409,8 @@ class MainActivity : ComponentActivity() {
             shape = GradientDrawable.OVAL
             gradientType = GradientDrawable.RADIAL_GRADIENT
             gradientRadius = dp(100).toFloat()
-            colors = if (on) intArrayOf(0xFFB91C3C.toInt(), 0xFF3B0A18.toInt()) else intArrayOf(0xFF0B6F96.toInt(), 0xFF241A5C.toInt())
-            setStroke(dp(2), if (on) 0xFFFF8097.toInt() else 0xFF9FF6FF.toInt())
+            colors = if (on) intArrayOf(0xFFB91C3C.toInt(), 0xFF3B0A18.toInt()) else intArrayOf(0xFF0B3A2A.toInt(), 0xFF04160F.toInt())
+            setStroke(dp(2), if (on) 0xFFFF8097.toInt() else 0xFF3DFFA0.toInt())
         }
         refreshLive()
     }
