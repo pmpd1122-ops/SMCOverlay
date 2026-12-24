@@ -371,6 +371,21 @@ object Vision {
             for (x in 0 until w) { val k = kd[y * w + x]; if (k == 1) bu++ else if (k == -1) be++ }
             if (bu > w * 0.6 || be > w * 0.6) for (x in 0 until w) kd[y * w + x] = 0
         }
+        // ลบเส้นประของออเดอร์/SL/TP: พิกเซลสีที่สั้นในแนวตั้งและเรียงยาวตามแนวนอน (แท่งและไส้ที่ตัดผ่านยังอยู่)
+        val thinMax = maxOf(6, w / 100)
+        val thin = BooleanArray(w * h)
+        val thinRow = IntArray(h)
+        for (x in 0 until w) {
+            var y = 0
+            while (y < h) {
+                val k = kd[y * w + x]
+                var e = y
+                while (e + 1 < h && kd[(e + 1) * w + x] == k) e++
+                if (k != 0 && e - y + 1 <= thinMax) for (i in y..e) { thin[i * w + x] = true; thinRow[i]++ }
+                y = e + 1
+            }
+        }
+        for (y in 0 until h) if (thinRow[y] > w * 0.3) for (x in 0 until w) if (thin[y * w + x]) kd[y * w + x] = 0
         val buMin = IntArray(w) { Int.MAX_VALUE }; val buMax = IntArray(w) { -1 }; val buN = IntArray(w)
         val beMin = IntArray(w) { Int.MAX_VALUE }; val beMax = IntArray(w) { -1 }; val beN = IntArray(w)
         for (x in 0 until w) for (y in 0 until h) {
@@ -391,8 +406,19 @@ object Vision {
             val width = x1 - x + 1
             val mn = if (k == 1) buMin else beMin
             val mx = if (k == 1) buMax else beMax
+            var lo = Int.MAX_VALUE; var hi = -1
+            for (cx in x..x1) { lo = minOf(lo, mn[cx]); hi = maxOf(hi, mx[cx]) }
+            // เอาเฉพาะช่วงต่อเนื่องที่ยาวที่สุด ตัดจุดสีหลงจากตัวหนังสือ/ป้ายบนกราฟ
+            val gap = maxOf(8, h / 150)
             var top = Int.MAX_VALUE; var bot = -1
-            for (cx in x..x1) { top = minOf(top, mn[cx]); bot = maxOf(bot, mx[cx]) }
+            var start = -1; var last = -1; var count = 0; var best = 0
+            fun close() { if (count > best) { best = count; top = start; bot = last } }
+            for (y in lo..hi) {
+                if ((x..x1).none { kd[y * w + it] == k }) continue
+                if (start < 0 || y - last > gap) { close(); start = y; count = 0 }
+                last = y; count++
+            }
+            close()
             if (width <= 80 && bot - top >= 2) {
                 var bt = top; var bb = bot
                 if (width > 2) {
@@ -902,7 +928,7 @@ class CaptureService : Service() {
                 tv.background = round(if (o) 0xFF0A84FF.toInt() else 0xFF2C2C2E.toInt(), 16, 0)
             }
             paint()
-            tv.setOnClickListener { tg(); paint(); render() }
+            tv.setOnClickListener { tg(); paint(); if (!paused) render() }
             panel.addView(tv, GridLayout.LayoutParams().apply {
                 width = px(58); height = px(58); setMargins(px(4), px(4), px(4), px(4))
             })
@@ -923,6 +949,7 @@ class CaptureService : Service() {
             android.widget.Toast.makeText(this, if (next == "") "TF: อัตโนมัติ" else "TF: " + next, android.widget.Toast.LENGTH_SHORT).show()
             drawn = false
         })
+        tile("✎", "วางแผน", { false }, { open(false); bg.post { makePlan() } })
         tile("✕", "ปิดเมนู", { false }, { open(false) })
 
         var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
@@ -931,7 +958,7 @@ class CaptureService : Service() {
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y }
                 MotionEvent.ACTION_MOVE -> if (dragged) { lp.x = ox + (e.rawX - sx).toInt(); lp.y = oy + (e.rawY - sy).toInt(); move() }
-                MotionEvent.ACTION_UP -> if (!dragged) open(true) else {
+                MotionEvent.ACTION_UP -> if (!dragged) { if (paused) { paused = false; lastSig = null; drawn = false }; open(true) } else {
                     lp.x = if (lp.x + px(25) < W / 2) px(4) else W - px(54); move()   // ดูดเข้าขอบจอ
                 }
             }
@@ -966,7 +993,7 @@ class CaptureService : Service() {
         } catch (e: Throwable) { }
     }
 
-    private val memFile by lazy { java.io.File(filesDir, "memory2.csv") }
+    private val memFile by lazy { java.io.File(filesDir, "memory3.csv") }
 
     private fun saveMem() {
         try {
@@ -1028,20 +1055,51 @@ class CaptureService : Service() {
         fun done(msg: String) { switching = false; drawn = false; stable = 0; lastSig = null
             if (msg != "") { blockedUntil = SystemClock.elapsedRealtime() + 300000; show(msg) } }
         bg.postDelayed({
-            val a = grab()?.let { AutoTf.locate(it, cur, 0.14f) }
-            if (a == null) done("SMC: หาปุ่ม $cur ไม่เจอ เปลี่ยนเป็น $target เอง") else {
-                svc.tap(a.first, a.second)
-                bg.postDelayed({
-                    val b = grab()?.let { AutoTf.locate(it, target, 1f) }
-                    if (b == null) done("SMC: หาปุ่ม $target ไม่เจอ เลือกเอง") else { svc.tap(b.first, b.second); done("") }
-                }, 1200)
-            }
+            try {
+                val a = grab()?.let { AutoTf.locate(it, cur, 0.14f) }
+                if (a == null) done("SMC: หาปุ่ม $cur ไม่เจอ เปลี่ยนเป็น $target เอง") else {
+                    svc.tap(a.first, a.second)
+                    bg.postDelayed({
+                        try {
+                            val b = grab()?.let { AutoTf.locate(it, target, 1f) }
+                            if (b == null) done("SMC: หาปุ่ม $target ไม่เจอ เลือกเอง") else { svc.tap(b.first, b.second); done("") }
+                        } catch (e: Throwable) { done("SMC: สลับ TF ไม่สำเร็จ") }
+                    }, 1200)
+                }
+            } catch (e: Throwable) { done("SMC: สลับ TF ไม่สำเร็จ") }
         }, 800)
         return true
     }
 
+    private var retryAt = 0L
+    @Volatile private var lastPlan: PlanData? = null
+    @Volatile private var paused = false       // พักอ่านจอระหว่างดูรูปแผน
+
+    private fun makePlan() {
+        fun toast(t: String) = main.post { android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_LONG).show() }
+        val d = lastPlan
+        if (d == null || System.currentTimeMillis() - d.at > 180_000 || d.bars.size < 20) {
+            toast("ยังไม่มีข้อมูลกราฟล่าสุด เปิดกราฟให้แอปอ่านก่อน"); return
+        }
+        try {
+            paused = true
+            show("")
+            PlanImage.saveAndOpen(this, PlanImage.draw(d))
+            toast("บันทึกรูปแผนแล้ว กลับไปที่กราฟแล้วแตะปุ่ม MT5Z เพื่ออ่านต่อ")
+        } catch (e: Throwable) { paused = false; toast("สร้างรูปแผนไม่สำเร็จ") }
+    }
+    /** อ่านไม่สำเร็จ: พักก่อนลองใหม่ ไม่รัน OCR ถี่ทุกรอบ */
+    private fun fail(msg: String) { lastPlan = null; show(msg); stable = 0; retryAt = SystemClock.elapsedRealtime() + 1500 }
+
     private fun step() {
-        if (switching) return
+        if (switching || paused) return
+        val bounds = wm.currentWindowMetrics.bounds
+        if (bounds.width() != W || bounds.height() != H) {   // จอถูกหมุน/เปลี่ยนขนาด ภาพจับจะเพี้ยน
+            show("SMC: หมุนจอกลับเป็นแบบเดิมก่อน")
+            lastSig = null; lastFull = null; drawn = false; stable = 0
+            reader?.acquireLatestImage()?.close()
+            return
+        }
         if (sp.getBoolean("f_news", true)) {
             News.refresh(sp)
             val nl = News.status()
@@ -1064,11 +1122,17 @@ class CaptureService : Service() {
             switching = true
             main.post { overlay?.alpha = 0f }
             bg.postDelayed({
-                val clean = grab()
-                main.post { overlay?.alpha = 1f }
-                switching = false
-                drawnAt = SystemClock.elapsedRealtime()
-                if (clean != null) { lastFull = clean; analyze(clean) }
+                try {
+                    val clean = grab()
+                    drawnAt = SystemClock.elapsedRealtime()
+                    main.post { overlay?.alpha = 1f }
+                    if (clean != null) { lastFull = clean; analyze(clean) }
+                } catch (e: Throwable) {
+                    fail("SMC: อ่านจอพลาด กำลังลองใหม่"); drawn = false
+                } finally {
+                    main.post { overlay?.alpha = 1f }
+                    switching = false
+                }
             }, 200)
             return
         }
@@ -1086,6 +1150,8 @@ class CaptureService : Service() {
             val moved = prev == null || diff(sig, prev) > 0.06
             lastFull = full
             if (moved) {
+                // เฟรมนี้ยังมีเส้น/กล่องของแอปติดอยู่ ห้ามเอาไปวิเคราะห์ ให้รอเฟรมใหม่
+                if (lastItems.isNotEmpty() || lastBoxes.isNotEmpty() || marks.isNotEmpty()) lastFull = null
                 stable = 0; drawn = false; lastSig = sig
                 show("SMC: กำลังเลื่อน… รอจอนิ่ง")
                 return
@@ -1093,7 +1159,7 @@ class CaptureService : Service() {
             stable++
         }
         val f = lastFull
-        if (stable >= needStable && !drawn && f != null) analyze(f)
+        if (stable >= needStable && !drawn && f != null && SystemClock.elapsedRealtime() >= retryAt) analyze(f)
     }
 
     private fun isLive(tf: String, st: Setup, price: Double, size: Int): Boolean {
@@ -1112,10 +1178,16 @@ class CaptureService : Service() {
         val strip = Bitmap.createBitmap(full, ax, ct, W - ax, cb - ct)
 
         val cs = Vision.candles(chart, blindRect(ct))
-        if (cs.size < 2 * swing + 6) { show("SMC: พบแท่งเทียน ${cs.size} (ปรับพื้นที่/สี/ซูมให้เห็นแท่งชัด)"); stable = 0; return }
+        if (cs.size < 2 * swing + 6) { fail("SMC: พบแท่งเทียน ${cs.size} (ปรับพื้นที่/สี/ซูมให้เห็นแท่งชัด)"); return }
         val axL = maxOf(0, ax - (W * 0.06f).toInt())   // เผื่อซ้าย กันเลขหลักแรกโดนตัด
         val axis = Vision.axis(Bitmap.createBitmap(full, axL, ct, W - axL, cb - ct), ct)
-        if (axis == null) { show("SMC: อ่านแกนราคาไม่ได้ (ลองลดค่า axisX)"); stable = 0; return }
+        if (axis == null) { fail("SMC: อ่านแกนราคาไม่ได้ (ลองลดค่า axisX)"); return }
+        // อ่านไม่มั่นใจ = ไม่แสดงสัญญาณ และไม่บันทึกแท่งเพี้ยนลงความจำ
+        if (axis.n < 4 || axis.err > 4.0) { fail("SMC: ⚠ อ่านกราฟไม่ชัด (แกนราคา) ห้ามใช้สัญญาณ"); return }
+        val heights = cs.map { it.bottom - it.top }.sorted()
+        val mid = maxOf(1, heights[heights.size / 2])
+        val stretched = heights.count { it > mid * 5 && it > (cb - ct) * 0.35 }
+        if (stretched > cs.size * 0.15) { fail("SMC: ⚠ อ่านกราฟไม่ชัด (แท่งเทียน) มีเส้นหรือสิ่งบังกราฟ"); return }
 
         val nw = cs.map { c ->
             val hi = axis.price((c.top + ct).toDouble()); val lo = axis.price((c.bottom + ct).toDouble())
@@ -1125,7 +1197,7 @@ class CaptureService : Service() {
         val manual = (sp.getString("tf_manual", "") ?: "").takeIf { it in Mtf.all } ?: ""
         val read = Mtf.read(full)      // อ่านชื่อคู่เงินด้วย
         val tf = if (manual != "") manual else read
-        if (tf == null) { show("SMC: อ่าน TF ไม่ได้ กดปุ่ม TF ในเมนูเพื่อเลือกเอง"); stable = 0; return }
+        if (tf == null) { fail("SMC: อ่าน TF ไม่ได้ กดปุ่ม TF ในเมนูเพื่อเลือกเอง"); return }
         if (tf != sp.getString("mem_tf", "")) {      // เปลี่ยน TF: ไม่เอาแท่งคนละ TF มาปนกัน
             Memory.bars.clear(); firstRun = true
             sp.edit().putString("mem_tf", tf).apply()
@@ -1172,6 +1244,8 @@ class CaptureService : Service() {
             val target = if (tf == "M5") (if (parent == null || parent.old()) "H1" else null) else "M5"
             if (target != null && switchTf(tf, target)) return
         }
+        lastPlan = PlanData(Mtf.symbol, tf, bars, Signals.zones(bars, swing, all), all,
+            Signals.liquidity(bars, swing), if (htf != 0) htf else inf.trend, dl, axis.dec)
         val items = ArrayList<Item>()
         for (sg in sigs.filter { it.type != "CISD" }.takeLast(12) + sigs.filter { it.type == "CISD" }.takeLast(2)) {
             val aligned = htf == 0 || sg.bull == (htf > 0)
@@ -1317,16 +1391,19 @@ class CaptureService : Service() {
         else {
             val col = if (pm.bull) cyan else pink
             pmLines.add((if (pm.bull) "▲ BUY " else "▼ SELL ") + (if (pm.step == 4) (if (pm.zone) "สับ · " else "สับ LQ (นอกโซน) · ") else "รอ · ") + pm.state to col)
-            if (pm.step == 4) {
+            if (pm.step == 4 && pm.exitAt < 0 && !pm.state.startsWith("ถึง TP2")) {
                 pmLines.add("สับ " + f(pm.entry) + pm.adds.mapIndexed { k, a -> " · เติม" + (k + 2) + " " + f(a.second) }.joinToString("") + " · SL " + f(pm.sl) to col)
                 pmLines.add("TP1 " + f(pm.tp1) + " · TP2 " + f(pm.tp2) to gray)
                 pmLines.add("MSS " + f(pm.mss) + " · โดดถ้าปิด" + (if (pm.bull) "ต่ำกว่า " else "สูงกว่า ") + f(pm.cut) to gray)
             }
         }
-        marks = if (pm == null || pm.step != 4) emptyList() else
+        // สัญญาณจบแล้ว (โดด/ถึง TP2) = ลบลูกศรและเส้นทั้งหมด; ผ่านจุดเข้าแล้ว = ลูกศรเทา กันเผลอเข้าตาม
+        val closed = pm != null && (pm.exitAt >= 0 || pm.state.startsWith("ถึง TP2"))
+        fun recent(i: Int) = i >= bars.size - 3
+        marks = if (pm == null || pm.step != 4 || closed) emptyList() else
             (listOf(pm.entryAt to (if (pm.zone) "สับ" else "สับLQ")) + pm.adds.mapIndexed { k, a -> a.first to "เติม" + (k + 2) }).filter { it.first >= 0 && it.first >= off && it.first < off + n }
-                .map { Mark(xOf(it.first), yOf(if (pm.bull) bars[it.first].l else bars[it.first].h), pm.bull, true,
-                    it.second + (if (pm.bull) " BUY" else " SELL")) }
+                .map { Mark(xOf(it.first), yOf(if (pm.bull) bars[it.first].l else bars[it.first].h), pm.bull, recent(it.first),
+                    it.second + (if (recent(it.first)) "" else "แล้ว") + (if (pm.bull) " BUY" else " SELL"), !recent(it.first)) }
         // จุดที่มาเจอย้อนหลัง: ลูกศรเทา ไม่แจ้งเตือน ไม่ขึ้นแผนเข้า
         val past = found?.takeIf { pm == null && it.step == 4 }
         if (past != null) marks = (listOf(past.entryAt to "สับแล้ว") + past.adds.mapIndexed { k, a -> a.first to "เติม" + (k + 2) + "แล้ว" })
@@ -1358,7 +1435,7 @@ class CaptureService : Service() {
         smart.add((if (parent == null) tf else htfName + (if (htf > 0) " ▲" else if (htf < 0) " ▼" else " –") + " → " + tf) +
             " · " + Sess.now() to gray)
         if (parent != null && parent.old()) smart.add("⚠ ข้อมูล " + htfName + " เก่า สแกนใหม่" to amber)
-        if (pm != null && on) {
+        if (pm != null && on && !closed) {
             fun mk(ok: Boolean) = if (ok) "✔" else "○"
             val mssMark = if (pm.passed) "✔" else if (pm.state.startsWith("โดด: MSS")) "✘" else "○"
             smart.add("✔กวาด ✔สับ " + mk(pm.adds.isNotEmpty()) + "เติม " + pm.adds.size + "/3 " + mssMark + "MSS" to Color.WHITE)
@@ -1366,7 +1443,8 @@ class CaptureService : Service() {
             pm.adds.forEachIndexed { k, a -> smart.add("เติม" + (k + 2) + " " + f(a.second) to Color.WHITE) }
             smart.add("SL " + f(pm.sl) + " · MSS " + f(pm.mss) to pink)
             smart.add("TP1 " + f(pm.tp1) + " · TP2 " + f(pm.tp2) to cyan)
-            if (!done) smart.add("ตอนนี้ " + String.format(java.util.Locale.US, "%+.2f", gain) + " $" to (if (gain >= 0) green else amber))
+            if (!fresh) smart.add("ผ่านจุดสับแล้ว · ห้ามเข้าตาม" to amber)
+            smart.add("ตอนนี้ " + String.format(java.util.Locale.US, "%+.2f", gain) + " $" to (if (gain >= 0) green else amber))
         }
         smart.add("ราคา " + f(price) + " · " + zoneTxt to gray)
         if (ctxt != null) smart.add(ctxt to amber)
@@ -1387,14 +1465,14 @@ class CaptureService : Service() {
         val full = ArrayList<Pair<String, Int>>(smart)
         full.add("-" to gray)
         full.addAll(lines.filter { it.first != ctxt && !it.first.startsWith("ราคา ") })
-        val pmItems = if (pm == null || pm.step < 4) emptyList() else listOf(
-            Triple("Entry", pm.entry, Color.WHITE), Triple("SL", pm.sl, pink),
+        val pmItems = if (pm == null || pm.step < 4 || closed) emptyList() else listOf(
+            Triple(if (recent(pm.entryAt)) "Entry" else "Entry เดิม", pm.entry, if (recent(pm.entryAt)) Color.WHITE else gray), Triple("SL", pm.sl, pink),
             Triple("TP1", pm.tp1, cyan), Triple("TP2", pm.tp2, cyan),
             Triple("MSS", pm.mss, Color.WHITE), Triple("โดดถ้าปิดหลุด", pm.cut, pink)
         ).filter { yOf(it.second) > ct && yOf(it.second) < cb }
             .map { Item(xOf(pm.entryAt).coerceIn(0f, rightX * 0.8f), rightX, yOf(it.second), it.first + " " + f(it.second), it.third) }
         // ป้ายจุดที่โดนกวาด: เส้นที่ระดับ $$$ และป้ายที่ปลายไส้
-        val pmSweep = if (pm == null || pm.sweepAt < off || pm.sweepAt >= off + n) emptyList() else {
+        val pmSweep = if (pm == null || closed || pm.sweepAt < off || pm.sweepAt >= off + n) emptyList() else {
             val x = xOf(pm.sweepAt)
             val yl = yOf(pm.level)
             listOf(
@@ -1402,13 +1480,13 @@ class CaptureService : Service() {
             ).filter { it.y > ct && it.y < cb }
         }
         // ป้าย "สับ" ตรงจุดเข้า และ "จุดโดด" ที่ระดับ SL
-        val pmEntry = if (pm == null || pm.step < 4 || pm.entryAt < off || pm.entryAt >= off + n) emptyList() else {
+        val pmEntry = if (pm == null || closed || pm.step < 4 || pm.entryAt < off || pm.entryAt >= off + n) emptyList() else {
             val x = xOf(pm.entryAt)
             listOf(
                 Item(x - spacing * 3, x + spacing * 3, yOf(pm.sl), "จุดโดด", pink)
             ).filter { it.y > ct && it.y < cb }
         }
-        val pmExit = if (pm == null || pm.exitAt < off || pm.exitAt >= off + n || yOf(pm.exit) <= ct || yOf(pm.exit) >= cb) emptyList()
+        val pmExit = if (pm == null || pm.exitAt < bars.size - 4 || pm.exitAt < off || pm.exitAt >= off + n || yOf(pm.exit) <= ct || yOf(pm.exit) >= cb) emptyList()
             else listOf(Item(xOf(pm.exitAt) - spacing * 2, xOf(pm.exitAt) + spacing * 2, yOf(pm.exit), "โดดตรงนี้", pink))
         if (pm != null && pm.exitAt >= bars.size - 4) {
             val key = pm.bull.toString() + Math.round((pm.entry + dl) * 10)
@@ -1427,7 +1505,7 @@ class CaptureService : Service() {
         dashLines = shown.size
         val dash = if (fDash) Dash(dx, ct + 8f, dashW(), shown) else null
         val clipR = RectF(0f, ct.toFloat(), rightX, cb.toFloat())
-        if (pm != null && pm.adds.isNotEmpty() && pm.adds.last().first >= bars.size - 4) {
+        if (pm != null && !closed && pm.adds.isNotEmpty() && pm.adds.last().first >= bars.size - 4) {
             val k = pm.bull.toString() + Math.round((pm.entry + dl) * 10) + "_" + pm.adds.size
             if (k != sp.getString("pm_add", "")) {
                 sp.edit().putString("pm_add", k).apply()
@@ -2251,7 +2329,7 @@ class MainActivity : ComponentActivity() {
         for (v in listOf(0, 5, 10, 20, 30, 60)) rr.addView(chip(if (v == 0) "ปิด" else "$v วิ") { sp.edit().putInt("refresh", v).apply(); rfRefresh() })
         s4.addView(rr, lp(8))
         s4.addView(chip("ล้างความจำโซน") {
-            try { java.io.File(filesDir, "memory2.csv").delete() } catch (e: Throwable) { }
+            try { java.io.File(filesDir, "memory3.csv").delete() } catch (e: Throwable) { }
             Toast.makeText(this, "ล้างแล้ว (หยุดแล้วเริ่มใหม่เพื่อใช้ค่าว่าง)", Toast.LENGTH_SHORT).show()
         }, lp(0))
 
@@ -2380,7 +2458,7 @@ class MainActivity : ComponentActivity() {
         val htfTxt = if (htf == 0) "OFF" else (sp.getString("htf_name", "H1") ?: "H1") + (if (htf > 0) " ▲" else " ▼")
         var mem = 0
         try {
-            val f = java.io.File(filesDir, "memory2.csv")
+            val f = java.io.File(filesDir, "memory3.csv")
             if (f.exists()) mem = f.readLines().size
         } catch (e: Throwable) { }
         return listOf(
