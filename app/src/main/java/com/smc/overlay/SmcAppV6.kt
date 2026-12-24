@@ -1084,7 +1084,7 @@ class CaptureService : Service() {
         try {
             paused = true
             show("")
-            PlanImage.saveAndOpen(this, PlanImage.draw(d))
+            PlanImage.saveAndOpen(this, PlanImage.draw(d, BitmapFactory.decodeResource(resources, R.drawable.qr_line)))
             toast("บันทึกรูปแผนแล้ว กลับไปที่กราฟแล้วแตะปุ่ม MT5Z เพื่ออ่านต่อ")
         } catch (e: Throwable) { paused = false; toast("สร้างรูปแผนไม่สำเร็จ") }
     }
@@ -1964,13 +1964,18 @@ class MainActivity : ComponentActivity() {
         root.addView(head, lp(14))
 
         // HUD + ฝนตัวอักษร
-        val hudBox = FrameLayout(this).apply {
-            background = rounded(0xFF0A1118.toInt(), 22, 0xFF1B3A44.toInt()); clipToOutline = true
-        }
-        hudBox.addView(MatrixRainView(this).apply { alpha = 0.30f }, FrameLayout.LayoutParams(-1, -1))
+        // เรดาร์พื้นใส ลอยบนพื้นหลังแอป ปุ่มสแกนอยู่กลางวง
+        val hudBox = FrameLayout(this)
         val hv = HudView(this)
         hud = hv
         hudBox.addView(hv, FrameLayout.LayoutParams(-1, -2))
+        mainBtn = TextView(this).apply {
+            gravity = Gravity.CENTER; textSize = 19f
+            typeface = Fonts.bold(context); setTextColor(Color.WHITE)
+            elevation = dp(10).toFloat()
+            setOnClickListener { performHapticFeedback(HapticFeedbackConstants.CONFIRM); onMain() }
+        }
+        hudBox.addView(mainBtn, FrameLayout.LayoutParams(dp(164), dp(164), Gravity.CENTER))
         root.addView(hudBox, lp(8))
 
         hudSub = mono("", 11f, MUTED).apply { gravity = Gravity.CENTER }
@@ -1984,12 +1989,6 @@ class MainActivity : ComponentActivity() {
         row.addView(statusTv)
         root.addView(row, lp(10))
 
-        mainBtn = TextView(this).apply {
-            gravity = Gravity.CENTER; textSize = 17f; letterSpacing = 0.1f
-            typeface = Fonts.bold(context); setTextColor(Color.WHITE)
-            setOnClickListener { performHapticFeedback(HapticFeedbackConstants.CONFIRM); onMain() }
-        }
-        root.addView(mainBtn, LinearLayout.LayoutParams(-1, dp(56)).apply { setMargins(0, 0, 0, dp(14)) })
 
         // ตัวช่วยตั้งค่าครั้งแรก
         val wz = card()
@@ -2405,11 +2404,14 @@ class MainActivity : ComponentActivity() {
         val on = CaptureService.active
         statusTv?.text = if (on) "ONLINE · สลับไปดู MT5 ได้เลย" else "STANDBY · หยุดอยู่"
         (dot?.background as? GradientDrawable)?.setColor(if (on) TEAL else MUTED)
-        mainBtn?.text = if (on) "■  หยุดสแกน" else "▶  เริ่มสแกน"
-        mainBtn?.background = if (on) rounded(RED, 16, 0x88FF8080.toInt())
-            else GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(TEAL, BLUE)).apply {
-                cornerRadius = dp(16).toFloat(); setStroke(dp(1), 0x9922D3B6.toInt())
-            }
+        mainBtn?.text = if (on) "■\nหยุดสแกน" else "▶\nเริ่มสแกน"
+        mainBtn?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = dp(100).toFloat()
+            colors = if (on) intArrayOf(0xFFB91C3C.toInt(), 0xFF3B0A18.toInt()) else intArrayOf(0xFF0B6F96.toInt(), 0xFF241A5C.toInt())
+            setStroke(dp(2), if (on) 0xFFFF8097.toInt() else 0xFF9FF6FF.toInt())
+        }
         refreshLive()
     }
 
@@ -2442,7 +2444,7 @@ class MainActivity : ComponentActivity() {
             hv.title = if (!on) "STANDBY" else if (fresh) "ONLINE" else "SCANNING"
             hv.sub = if (fresh) Live.price else if (on) "waiting for chart…" else "tap START"
         }
-        hudSub?.text = if (!on) "กด ▶ เริ่มสแกน แล้วสลับไป MT5"
+        hudSub?.text = if (!on) "แตะวงกลาง แล้วสลับไป MT5"
             else "ทิ้งจอ MT5 ให้นิ่ง 1-2 วินาที เส้นจะขึ้นเอง"
         wizard?.visibility = if (sp.getBoolean("setup_done", false)) View.GONE else View.VISIBLE
         refreshSignals(fresh)

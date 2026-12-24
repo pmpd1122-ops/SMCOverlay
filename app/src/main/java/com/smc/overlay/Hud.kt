@@ -46,7 +46,7 @@ class HudView(ctx: Context) : View(ctx) {
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec)
-        setMeasuredDimension(w, (w * 0.78f).toInt())
+        setMeasuredDimension(w, (w * 0.95f).toInt())
     }
 
     override fun onDraw(c: Canvas) {
@@ -104,26 +104,6 @@ class HudView(ctx: Context) : View(ctx) {
             c.drawArc(rc2, (t * 120f) % 360f, 40f, true, fill)
         }
 
-        // มุมกรอบ
-        ring.color = main
-        ring.strokeWidth = d(2f)
-        val m = d(8f); val L = d(18f)
-        c.drawLine(m, m, m + L, m, ring); c.drawLine(m, m, m, m + L, ring)
-        c.drawLine(w - m, m, w - m - L, m, ring); c.drawLine(w - m, m, w - m, m + L, ring)
-        c.drawLine(m, h - m, m + L, h - m, ring); c.drawLine(m, h - m, m, h - m - L, ring)
-        c.drawLine(w - m, h - m, w - m - L, h - m, ring); c.drawLine(w - m, h - m, w - m, h - m - L, ring)
-
-        // ข้อความกลาง
-        txt.color = main
-        txt.textSize = d(if (title.length > 7) 20f else 25f)
-        c.drawText(title, cx, cy + d(4f), txt)
-        txt.color = 0xFF8A97A8.toInt()
-        txt.textSize = d(11f)
-        c.drawText(sub, cx, cy + d(24f), txt)
-        if (((t * 2f).toInt() % 2) == 0) {
-            fill.color = main
-            c.drawCircle(cx, cy - d(26f), d(3f), fill)
-        }
         postInvalidateOnAnimation()
     }
 }
@@ -195,6 +175,7 @@ class ScanDialog(
     private var pct: TextView? = null
     private var title: TextView? = null
     private var barW = 0
+    private var ringView: ScanRing? = null
     private val GREEN = 0xFF4ADE80.toInt()
     private val TEAL = 0xFF00E5FF.toInt()
     private val GRAY = 0xFFB6C2D0.toInt()
@@ -217,7 +198,7 @@ class ScanDialog(
 
         val root = FrameLayout(ctx).apply {
             background = GradientDrawable().apply {
-                setColor(0xF20B1118.toInt()); cornerRadius = d(24).toFloat(); setStroke(d(1), 0x6622D3B6)
+                setColor(0xF2030F0C.toInt()); cornerRadius = d(10).toFloat(); setStroke(d(1), 0xAA27FF9A.toInt())
             }
             clipToOutline = true
         }
@@ -225,14 +206,12 @@ class ScanDialog(
 
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(d(20), d(18), d(20), 0) }
 
-        // หัวข้อ
-        val headRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        val spinner = ProgressBar(ctx).apply { indeterminateTintList = ColorStateList.valueOf(TEAL) }
-        headRow.addView(spinner, LinearLayout.LayoutParams(d(22), d(22)))
-        title = mono("SCANNING", 16f, TEAL, true).apply { letterSpacing = 0.2f; setPadding(d(10), 0, 0, 0) }
-        headRow.addView(title)
-        col.addView(headRow, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, d(2)) })
-        col.addView(mono("MT5Z · SMC ENGINE v6", 11f, 0xFF8A97A8.toInt(), false).apply { gravity = Gravity.CENTER },
+        // วงเป้าเล็ง + เปอร์เซ็นต์
+        ringView = ScanRing(ctx)
+        col.addView(ringView, LinearLayout.LayoutParams(-1, d(190)))
+        title = mono("SCANNING", 15f, GREEN, true).apply { letterSpacing = 0.35f; gravity = Gravity.CENTER }
+        col.addView(title, LinearLayout.LayoutParams(-1, -2))
+        col.addView(mono("MT5Z // SMC ENGINE", 11f, 0xFF6F8F88.toInt(), false).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, d(12)) })
 
         // เทอร์มินัล
@@ -241,23 +220,10 @@ class ScanDialog(
             minHeight = d(214)
             setLineSpacing(0f, 1.15f)
             background = GradientDrawable().apply {
-                setColor(0xCC000000.toInt()); cornerRadius = d(14).toFloat(); setStroke(d(1), 0x3322D3B6)
+                setColor(0xCC000000.toInt()); cornerRadius = d(4).toFloat(); setStroke(d(1), 0x6627FF9A)
             }
         }
         col.addView(term, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, d(14)) })
-
-        // แถบความคืบหน้า
-        val track = FrameLayout(ctx).apply {
-            background = GradientDrawable().apply { setColor(0x22FFFFFF); cornerRadius = d(3).toFloat() }
-        }
-        fillBar = View(ctx).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(TEAL, 0xFF7C5CFF.toInt()))
-                .apply { cornerRadius = d(3).toFloat() }
-        }
-        track.addView(fillBar, FrameLayout.LayoutParams(0, -1))
-        col.addView(track, LinearLayout.LayoutParams(-1, d(6)).apply { setMargins(0, 0, 0, d(6)) })
-        pct = mono("0%", 11f, 0xFF8A97A8.toInt(), false).apply { gravity = Gravity.END }
-        col.addView(pct, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, d(12)) })
 
         // ปุ่มยกเลิกแบบ iOS
         val divider = View(ctx).apply { setBackgroundColor(0x33FFFFFF) }
@@ -338,6 +304,7 @@ class ScanDialog(
             fb.layoutParams = lp
         }
         pct?.text = (f * 100).toInt().toString() + "%"
+        ringView?.let { it.progress = f; it.invalidate() }
     }
 
     private fun finish() {
@@ -365,5 +332,33 @@ class ScanDialog(
         cancelled = true
         h.removeCallbacksAndMessages(null)
         try { dlg?.dismiss() } catch (e: Throwable) { }
+    }
+}
+
+/** วงแหวนสแกนสไตล์แฮกเกอร์ หมุนตลอด แสดงความคืบหน้าและเปอร์เซ็นต์ */
+class ScanRing(ctx: Context) : View(ctx) {
+    var progress = 0f
+    private val green = 0xFF27FF9A.toInt()
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val t0 = SystemClock.uptimeMillis()
+
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f; val cy = height / 2f
+        val r = Math.min(width, height) / 2f * 0.94f
+        val t = (SystemClock.uptimeMillis() - t0) / 1000f
+        fun arc(k: Float, start: Float, sweep: Float, w: Float, color: Int) {
+            p.style = Paint.Style.STROKE; p.strokeWidth = r * w; p.color = color
+            c.drawArc(RectF(cx - r * k, cy - r * k, cx + r * k, cy + r * k), start, sweep, false, p)
+        }
+        for (i in 0 until 60) arc(1f, i * 6f + t * 20f, 1.5f, 0.06f, 0x8827FF9A.toInt())
+        arc(0.84f, 0f, 360f, 0.09f, 0xFF123F34.toInt())
+        arc(0.84f, -90f, 360f * progress, 0.09f, green)
+        arc(0.68f, -t * 140f, 110f, 0.02f, 0xFF00E5FF.toInt())
+        arc(0.68f, -t * 140f + 180f, 40f, 0.02f, 0xFF00E5FF.toInt())
+        arc(0.54f, t * 90f, 60f, 0.015f, green)
+        p.style = Paint.Style.FILL; p.color = Color.WHITE; p.textAlign = Paint.Align.CENTER
+        p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); p.textSize = r * 0.34f
+        c.drawText((progress * 100).toInt().toString() + "%", cx, cy + r * 0.12f, p)
+        postInvalidateOnAnimation()
     }
 }
