@@ -13,7 +13,7 @@ object WakeWord {
     private const val RATE = 16000
     private const val HOP = 160
     private const val WIN = 400
-    private const val STRICT = 1.0f
+    private const val STRICT = 1.2f
     @Volatile private var run = false
     private var thread: Thread? = null
 
@@ -37,7 +37,7 @@ object WakeWord {
                     val f = capture { run && !Voice.busy() } ?: continue
                     // ต้องเหมือนอย่างน้อย 2 ใน 3 ตัวอย่าง และยาวใกล้เคียงกัน
                     val hit = temps.count { t ->
-                        f.size > t.size * 0.75 && f.size < t.size * 1.3 && dtw(f, t) <= limit
+                        f.size > t.size * 0.7 && f.size < t.size * 1.4 && dtw(f, t) <= limit
                     } >= 2
                     if (hit && run && !Voice.busy()) onWake()
                 } catch (_: Throwable) { SystemClock.sleep(2000) }
@@ -82,7 +82,7 @@ object WakeWord {
                 val b = ShortArray(HOP)
                 if (rec.read(b, 0, HOP) != HOP) { SystemClock.sleep(1000); return null }
                 val rms = sqrt(b.sumOf { it.toDouble() * it } / HOP)
-                val loud = rms > max(noise * 3, 800.0)
+                val loud = rms > max(noise * 3, 500.0)
                 if (!talking) {
                     pre.addLast(b); if (pre.size > 10) pre.removeFirst()
                     if (loud) { talking = true; seg.addAll(pre) } else noise = noise * 0.95 + rms * 0.05
@@ -92,7 +92,7 @@ object WakeWord {
                     if (quiet >= 30) {
                         val n = seg.size - 20
                         // สั้นไปหรือยาวไป (คุยกันปกติ) ให้ข้าม
-                        if (n in 45..150) return mfcc(seg.subList(0, n))
+                        if (n in 35..180) return mfcc(seg.subList(0, n))
                         talking = false; quiet = 0; seg.clear(); pre.clear()
                     }
                 }
