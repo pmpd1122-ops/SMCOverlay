@@ -111,7 +111,7 @@ class AssistantView(ctx: Context) : View(ctx) {
     companion object {
         private var cache: List<Bitmap>? = null
     }
-    private val sheets = cache ?: intArrayOf(R.drawable.ai_idle, R.drawable.ai_talk, R.drawable.ai_scan, R.drawable.ai_cheer).map {
+    private val sheets = cache ?: intArrayOf(R.drawable.ai_sit, R.drawable.ai_sit_talk, R.drawable.ai_scan, R.drawable.ai_cheer).map {
         BitmapFactory.decodeResource(resources, it, BitmapFactory.Options().apply { inScaled = false })
     }.also { cache = it }
     private val bmp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -166,7 +166,7 @@ class AssistantView(ctx: Context) : View(ctx) {
         fill.alpha = 255
 
         // ตัวละคร
-        val fps = when (pose) { Voice.CHEER -> 6; Voice.IDLE -> 7; else -> 10 }
+        val fps = if (pose == Voice.SCAN) 10 else 6
         val n = ((if (talking) now - Voice.start else now) * fps / 1000).toInt()
         val f = if (pose == Voice.CHEER) minOf(n, 15) else n % 16
         src.set(f * 220, 0, f * 220 + 220, 340)
