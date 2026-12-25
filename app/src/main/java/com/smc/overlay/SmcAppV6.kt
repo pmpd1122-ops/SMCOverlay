@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.*
 import android.content.Context
 import android.content.Intent
+import android.speech.RecognizerIntent
 import android.content.pm.ServiceInfo
 import android.graphics.*
 import android.hardware.display.DisplayManager
@@ -985,6 +986,7 @@ class CaptureService : Service() {
     }
 
     private fun alert(title: String, text: String) {
+        Voice.say(this, "แจ้งเตือนค่ะ " + title.removePrefix("MT5Z: "), Voice.CHEER)
         try {
             val nm = getSystemService(NotificationManager::class.java)
             val n = Notification.Builder(this, "smc_alert").setContentTitle(title).setContentText(text)
@@ -1579,6 +1581,7 @@ class MainActivity : ComponentActivity() {
         }.start()
         try {
             buildUi()
+            if (s == null) Voice.say(this, "สวัสดีค่ะ ฉันคือเลขาส่วนตัวของคุณ")
         } catch (e: Throwable) {
             try { getSharedPreferences("cfg", Context.MODE_PRIVATE).edit().clear().apply() } catch (x: Throwable) { }
             val tv = TextView(this).apply {
@@ -1786,7 +1789,7 @@ class MainActivity : ComponentActivity() {
     }
 
     // ---------- UI แบบแท็บ ----------
-    private var hud: HudView? = null
+    private var hud: AssistantView? = null
     private var hudSub: TextView? = null
     private val telVals = LinkedHashMap<String, TextView>()
     private var wizard: LinearLayout? = null
@@ -1965,18 +1968,27 @@ class MainActivity : ComponentActivity() {
 
         // HUD + ฝนตัวอักษร
         // เรดาร์พื้นใส ลอยบนพื้นหลังแอป ปุ่มสแกนอยู่กลางวง
-        val hudBox = FrameLayout(this)
-        val hv = HudView(this)
-        hud = hv
-        hudBox.addView(hv, FrameLayout.LayoutParams(-1, -2))
+        val girl = AssistantView(this)
+        hud = girl
+        girl.setOnClickListener { Voice.say(this, "หนูอยู่นี่ค่ะ กดปุ่มไมค์แล้วสั่งได้เลยนะคะ") }
+        root.addView(girl, LinearLayout.LayoutParams(-1, dp(400)))
+
         mainBtn = TextView(this).apply {
-            gravity = Gravity.CENTER; textSize = 19f
+            gravity = Gravity.CENTER; textSize = 17f
             typeface = Fonts.bold(context); setTextColor(Color.WHITE)
-            elevation = dp(10).toFloat()
             setOnClickListener { performHapticFeedback(HapticFeedbackConstants.CONFIRM); onMain() }
         }
-        hudBox.addView(mainBtn, FrameLayout.LayoutParams(dp(164), dp(164), Gravity.CENTER))
-        root.addView(hudBox, lp(8))
+        fun pill(label: String, onTap: (TextView) -> Unit) = TextView(this).apply {
+            text = label; textSize = 18f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { setColor(CARD); cornerRadius = dp(28).toFloat(); setStroke(dp(1), TEAL) }
+            setOnClickListener { onTap(this) }
+        }
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        controls.addView(mainBtn, LinearLayout.LayoutParams(0, dp(56), 1f))
+        controls.addView(pill("🎤") { listen() }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { leftMargin = dp(10) })
+        controls.addView(pill(if (Voice.enabled(this)) "🔊" else "🔇") { v -> v.text = if (Voice.toggle(this)) "🔊" else "🔇" },
+            LinearLayout.LayoutParams(dp(56), dp(56)).apply { leftMargin = dp(10) })
+        root.addView(controls, lp(8))
 
         hudSub = mono("", 11f, MUTED).apply { gravity = Gravity.CENTER }
         root.addView(hudSub, lp(12))
@@ -2404,9 +2416,9 @@ class MainActivity : ComponentActivity() {
         val on = CaptureService.active
         statusTv?.text = if (on) "ONLINE · สลับไปดู MT5 ได้เลย" else "STANDBY · หยุดอยู่"
         (dot?.background as? GradientDrawable)?.setColor(if (on) TEAL else MUTED)
-        mainBtn?.text = if (on) "■\nหยุดสแกน" else "▶\nเริ่มสแกน"
+        mainBtn?.text = if (on) "■  หยุดสแกน" else "▶  เริ่มสแกน"
         mainBtn?.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
+            cornerRadius = dp(28).toFloat()
             gradientType = GradientDrawable.RADIAL_GRADIENT
             gradientRadius = dp(100).toFloat()
             colors = if (on) intArrayOf(0xFFB91C3C.toInt(), 0xFF3B0A18.toInt()) else intArrayOf(0xFF0B3A2A.toInt(), 0xFF04160F.toInt())
@@ -2444,7 +2456,7 @@ class MainActivity : ComponentActivity() {
             hv.title = if (!on) "STANDBY" else if (fresh) "ONLINE" else "SCANNING"
             hv.sub = if (fresh) Live.price else if (on) "waiting for chart…" else "tap START"
         }
-        hudSub?.text = if (!on) "แตะวงกลาง แล้วสลับไป MT5"
+        hudSub?.text = if (!on) "กดเริ่มสแกน หรือกดไมค์แล้วสั่งด้วยเสียง"
             else "ทิ้งจอ MT5 ให้นิ่ง 1-2 วินาที เส้นจะขึ้นเอง"
         wizard?.visibility = if (sp.getBoolean("setup_done", false)) View.GONE else View.VISIBLE
         refreshSignals(fresh)
@@ -2475,6 +2487,34 @@ class MainActivity : ComponentActivity() {
             "> liquidity EQH/EQL sweep check",
             "[ OK ] overlay ready → MT5"
         )
+    }
+
+    private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val q = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (q != null) handleVoice(q)
+    }
+
+    private fun listen() {
+        try {
+            speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "พูดได้เลยค่ะ"))
+        } catch (e: Throwable) {
+            Toast.makeText(this, "เครื่องนี้ไม่มีระบบฟังเสียง", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun handleVoice(q: String) {
+        val a = Brain.reply(q)
+        Voice.say(this, a.text, a.pose)
+        when (a.cmd) {
+            "start" -> if (!CaptureService.active) onMain()
+            "stop" -> if (CaptureService.active) onMain()
+            "signal" -> showTab(1)
+            "journal" -> showTab(2)
+            "settings" -> showTab(3)
+        }
     }
 
     private fun onMain() {
