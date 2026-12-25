@@ -1,0 +1,78 @@
+package com.smc.overlay
+
+import android.app.Service
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+
+/** ฟังคำสั่งแบบไม่มีหน้าต่างไมค์ เรียกจากเธรดหลักเท่านั้น */
+object Listener {
+    private val main = Handler(Looper.getMainLooper())
+    private var rec: SpeechRecognizer? = null
+
+    fun start(s: Service) {
+        if (rec != null) return
+        if (!SpeechRecognizer.isRecognitionAvailable(s)) { Voice.say(s, "เครื่องนี้ไม่มีระบบฟังเสียงค่ะ"); return }
+        Voice.listening = true
+        Voice.say(s, "คะ")
+        val r = SpeechRecognizer.createSpeechRecognizer(s)
+        rec = r
+        val timeout = Runnable { if (rec === r) { close(); Voice.say(s, "ไม่ได้ยินค่ะ เรียกใหม่นะคะ") } }
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onResults(b: Bundle?) {
+                if (rec !== r) return
+                main.removeCallbacks(timeout)
+                val q = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                close()
+                if (q != null) Chat.handle(s.applicationContext, q) { a -> main.post { act(s, a) } }
+            }
+            override fun onError(error: Int) {
+                if (rec !== r) return
+                main.removeCallbacks(timeout)
+                close()
+                Voice.say(s, "ไม่ได้ยินค่ะ เรียกใหม่นะคะ")
+            }
+            override fun onReadyForSpeech(p: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(v: Float) {}
+            override fun onBufferReceived(b: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(b: Bundle?) {}
+            override fun onEvent(t: Int, b: Bundle?) {}
+        })
+        // รอให้น้องพูด "คะ" จบก่อน จะได้ไม่ได้ยินเสียงตัวเอง
+        main.postDelayed({
+            if (rec === r) {
+                r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH"))
+                main.postDelayed(timeout, 12000)
+            }
+        }, 900)
+    }
+
+    fun close() {
+        rec?.destroy()
+        rec = null
+        Voice.listening = false
+    }
+
+    private fun act(s: Service, a: Reply) {
+        Voice.say(s, a.text, a.pose)
+        val tab = when (a.cmd) { "signal" -> 1; "journal" -> 2; "settings" -> 3; else -> -1 }
+        if (tab >= 0) s.startActivity(Intent(s, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("tab", tab))
+        else if (a.cmd == "stop") { s.stopService(Intent(s, CaptureService::class.java)); Live.clear() }
+        else if (a.cmd == "start" && !CaptureService.active) {
+            Voice.say(s, "กดเริ่มสแกนแล้วกดอนุญาตด้วยนะคะ")
+            s.startActivity(Intent(s, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
+        else CaptureService.voice(a.cmd)
+    }
+}

@@ -813,9 +813,7 @@ class CaptureService : Service() {
                     try { wm.updateViewLayout(btn, lp) } catch (_: Throwable) { }
                 }
                 MotionEvent.ACTION_UP -> if (!dragged) {
-                    Voice.listening = true
-                    try { startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    catch (_: Throwable) { Voice.listening = false }
+                    Listener.start(this@CaptureService)
                 }
             }
             true
@@ -941,13 +939,6 @@ class CaptureService : Service() {
         running = true
         active = true
         bg.postDelayed(tick, 800)
-        if (mic) WakeWord.start(applicationContext) {
-            main.post {
-                Voice.listening = true
-                try { startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                catch (_: Throwable) { Voice.listening = false }
-            }
-        }
         return START_NOT_STICKY
     }
 
@@ -1627,7 +1618,6 @@ class CaptureService : Service() {
         if (drawnAt - lastSave > 15000) { saveMem(); lastSave = drawnAt }
     }
     override fun onDestroy() {
-        WakeWord.stop()
         running = false
         active = false
         Live.clear()
@@ -1690,6 +1680,7 @@ class MainActivity : ComponentActivity() {
             val tell = { m: String -> runOnUiThread { Toast.makeText(this, m, Toast.LENGTH_SHORT).show() } }
             while (Voice.busy()) Thread.sleep(200)
             val ok = try { WakeWord.train(applicationContext, tell) } catch (_: Throwable) { false }
+            if (ok) { sp.edit().putBoolean("setup_done", true).apply(); runOnUiThread { recreate() } }
             tell(if (ok) "จำเสียงแล้วค่ะ กดเริ่มสแกน แล้วเรียก น้องเลขา ได้เลย" else "ไม่ได้ยินเสียง ลองกด 👂 ใหม่นะคะ")
         }.start()
     }
@@ -2111,7 +2102,7 @@ class MainActivity : ComponentActivity() {
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         controls.addView(mainBtn, LinearLayout.LayoutParams(0, dp(56), 1f))
         controls.addView(pill("👂") {
-            if (WakeWord.trained(this)) { WakeWord.clear(this); WakeWord.stop(); Toast.makeText(this, "ปิดคำปลุกแล้ว กดอีกครั้งเพื่อสอนใหม่", Toast.LENGTH_LONG).show() }
+            if (WakeWord.trained(this)) { WakeWord.clear(this); stopService(Intent(this, WakeService::class.java)); Toast.makeText(this, "ปิดคำปลุกแล้ว กดอีกครั้งเพื่อสอนใหม่", Toast.LENGTH_LONG).show() }
             else trainWake()
         }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { leftMargin = dp(10) })
         controls.addView(pill("🎤") { listen() }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { leftMargin = dp(10) })
@@ -2694,7 +2685,8 @@ class MainActivity : ComponentActivity() {
         }
         ui.postDelayed(this, 1000)
     } }
-    override fun onResume() { super.onResume(); Lic.guard(this); showProfile(); web?.onResume(); ui.post(poll) }
+    override fun onResume() {
+        super.onResume(); WakeService.ensure(this); Lic.guard(this); showProfile(); web?.onResume(); ui.post(poll) }
     override fun onPause() { super.onPause(); web?.onPause(); ui.removeCallbacks(poll) }
     override fun onDestroy() {
         scan?.cancelQuiet()
