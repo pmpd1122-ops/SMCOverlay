@@ -24,6 +24,9 @@
         </activity>
         <activity android:name=".MainActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".VoiceActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:taskAffinity="" android:excludeFromRecents="true"/>
         <service android:name=".CaptureService" android:exported="false"
             android:foregroundServiceType="mediaProjection"/>
     </application>
