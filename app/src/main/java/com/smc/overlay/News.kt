@@ -59,6 +59,18 @@ object News {
         return out.sortedBy { it.first }
     }
 
+    /** ข่าวแดงดอลลาร์ สำหรับให้เลขาอ่าน */
+    fun spoken(): String {
+        val now = System.currentTimeMillis()
+        if (now - fetched > 12 * 60 * MIN) return "กำลังโหลดข่าวค่ะ ถามหนูใหม่อีกครั้งในสักครู่นะคะ"
+        val fmt = SimpleDateFormat("EEEE HH:mm", Locale("th", "TH"))
+        val past = events.lastOrNull { it.first <= now && now - it.first <= 15 * MIN }
+        val warn = if (past != null) "เพิ่งมีข่าว " + past.second + " ระวังสเปรดค่ะ " else ""
+        val next = events.filter { it.first > now }.take(2)
+        if (next.isEmpty()) return warn + "สัปดาห์นี้ไม่มีข่าวแดงดอลลาร์แล้วค่ะ"
+        return warn + "ข่าวแดงถัดไป " + next.joinToString(" และ ") { fmt.format(Date(it.first)) + " น. " + it.second } + " ค่ะ"
+    }
+
     fun status(): NewsLine {
         val now = System.currentTimeMillis()
         if (now - fetched > 12 * 60 * MIN) return NewsLine("ข่าว: โหลดไม่ได้ · เช็กเอง", 0xFFFBBF24.toInt())

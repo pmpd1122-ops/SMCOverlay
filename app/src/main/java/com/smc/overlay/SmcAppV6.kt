@@ -767,7 +767,95 @@ class OverlayView(ctx: Context) : View(ctx) {
 }
 
 class CaptureService : Service() {
-    companion object { @Volatile var active = false }
+    companion object {
+        @Volatile var active = false
+        private var self: CaptureService? = null
+        fun voice(cmd: String) { self?.onVoice(cmd) }
+    }
+
+    private fun onVoice(cmd: String) {
+        when (cmd) {
+            "hide" -> showAll = false
+            "show" -> showAll = true
+            "zones_off" -> showZones = false
+            "zones_on" -> showZones = true
+            "plan" -> { bg.postDelayed({ makePlan() }, 6000); return }
+            else -> return
+        }
+        render()
+    }
+
+    private var micBtn: View? = null
+    private var girl: View? = null
+
+    /** ปุ่มไมค์ลอยบนหน้า MT5 */
+    private fun buildMic() {
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        val btn = TextView(this).apply {
+            text = "🎤"; textSize = 18f; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { setColor(0xB31C1C1E.toInt()); cornerRadius = px(25).toFloat(); setStroke(px(1), 0x66FFFFFF) }
+        }
+        val lp = WindowManager.LayoutParams(
+            px(46), px(46), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = px(6); lp.y = (H * 0.30f).toInt() + px(58)
+        var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
+        btn.setOnTouchListener { _, e ->
+            val dragged = Math.hypot((e.rawX - sx).toDouble(), (e.rawY - sy).toDouble()) > 10 * d
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y }
+                MotionEvent.ACTION_MOVE -> if (dragged) {
+                    lp.x = ox + (e.rawX - sx).toInt(); lp.y = oy + (e.rawY - sy).toInt()
+                    try { wm.updateViewLayout(btn, lp) } catch (_: Throwable) { }
+                }
+                MotionEvent.ACTION_UP -> if (!dragged) {
+                    Voice.listening = true
+                    try { startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    catch (_: Throwable) { Voice.listening = false }
+                }
+            }
+            true
+        }
+        wm.addView(btn, lp); micBtn = btn
+    }
+
+    /** โชว์ตัวน้องเฉพาะตอนกำลังพูด แล้วเก็บ */
+    private var nextChat = 0L
+    private val girlTick = object : Runnable {
+        override fun run() {
+            try {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (nextChat == 0L) nextChat = now + 600_000L
+                else if (now > nextChat && !Voice.busy()) {
+                    if (Voice.enabled(this@CaptureService)) Voice.say(this@CaptureService, Chat.idleLine())
+                    nextChat = now + 600_000L
+                }
+                val talking = android.os.SystemClock.uptimeMillis() < Voice.until
+                if (talking && girl == null) {
+                    val d = resources.displayMetrics.density
+                    val v = AssistantView(this@CaptureService)
+                    val lp = WindowManager.LayoutParams(
+                        (240 * d).toInt(), (320 * d).toInt(), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                        PixelFormat.TRANSLUCENT
+                    )
+                    lp.gravity = Gravity.BOTTOM or Gravity.END
+                    lp.alpha = 0.8f
+                    wm.addView(v, lp); girl = v
+                } else if (!talking) removeGirl()
+            } catch (_: Throwable) { }
+            main.postDelayed(this, 250)
+        }
+    }
+
+    private fun removeGirl() {
+        girl?.let { try { wm.removeView(it) } catch (_: Exception) { } }
+        girl = null
+    }
     private var fSig = true; private var fFvg = true; private var fOb = true; private var fDm = true; private var fDash = true
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
@@ -832,6 +920,9 @@ class CaptureService : Service() {
         overlay!!.setTheme((sp.getFloat("th_alpha", .14f) * 255).toInt(), sp.getFloat("th_scale", 1f))
         wm.addView(overlay, lp)
         if (sp.getBoolean("f_bar", true)) { try { buildBar() } catch (e: Throwable) { } }
+        try { buildMic() } catch (e: Throwable) { }
+        self = this
+        main.post(girlTick)
 
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         projection = mpm.getMediaProjection(code, data)
@@ -859,7 +950,7 @@ class CaptureService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
-            try { step() } catch (e: Throwable) { show("error: " + e.javaClass.simpleName + " " + e.message) }
+            try { if (!Voice.busy()) step() } catch (e: Throwable) { show("error: " + e.javaClass.simpleName + " " + e.message) }
             if (running) bg.postDelayed(this, interval)
         }
     }
@@ -1532,6 +1623,10 @@ class CaptureService : Service() {
         Live.clear()
         saveMem()
         bar?.let { try { wm.removeView(it) } catch (_: Exception) { } }
+        self = null
+        main.removeCallbacks(girlTick)
+        removeGirl()
+        micBtn?.let { try { wm.removeView(it) } catch (_: Exception) { } }
         if (::bg.isInitialized) bg.removeCallbacksAndMessages(null)
         vd?.release(); reader?.close(); projection?.stop()
         overlay?.let { try { wm.removeView(it) } catch (_: Exception) {} }
@@ -1581,7 +1676,10 @@ class MainActivity : ComponentActivity() {
         }.start()
         try {
             buildUi()
-            if (s == null) Voice.say(this, "สวัสดีค่ะ ฉันคือเลขาส่วนตัวของคุณ")
+            News.refresh(sp)
+            val wanted = intent.getIntExtra("tab", -1)
+            if (wanted >= 0) showTab(wanted)
+            else if (s == null) Voice.say(this, "สวัสดีค่ะ ฉันคือเลขาส่วนตัวของคุณ")
         } catch (e: Throwable) {
             try { getSharedPreferences("cfg", Context.MODE_PRIVATE).edit().clear().apply() } catch (x: Throwable) { }
             val tv = TextView(this).apply {
@@ -1970,7 +2068,7 @@ class MainActivity : ComponentActivity() {
         // เรดาร์พื้นใส ลอยบนพื้นหลังแอป ปุ่มสแกนอยู่กลางวง
         val girl = AssistantView(this)
         hud = girl
-        girl.setOnClickListener { Voice.say(this, "หนูอยู่นี่ค่ะ กดปุ่มไมค์แล้วสั่งได้เลยนะคะ") }
+        girl.setOnClickListener { Voice.say(this, Chat.tapLine()) }
         root.addView(girl, LinearLayout.LayoutParams(-1, dp(400)))
 
         mainBtn = TextView(this).apply {
@@ -2494,7 +2592,14 @@ class MainActivity : ComponentActivity() {
         if (q != null) handleVoice(q)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val wanted = intent.getIntExtra("tab", -1)
+        if (wanted >= 0) showTab(wanted)
+    }
+
     private fun listen() {
+        News.refresh(sp)
         try {
             speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -2506,7 +2611,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleVoice(q: String) {
-        val a = Brain.reply(q)
+        Chat.handle(this, q) { a -> act(a) }
+    }
+
+    private fun act(a: Reply) {
         Voice.say(this, a.text, a.pose)
         when (a.cmd) {
             "start" -> if (!CaptureService.active) onMain()
@@ -2514,6 +2622,7 @@ class MainActivity : ComponentActivity() {
             "signal" -> showTab(1)
             "journal" -> showTab(2)
             "settings" -> showTab(3)
+            else -> CaptureService.voice(a.cmd)
         }
     }
 
@@ -2542,7 +2651,18 @@ class MainActivity : ComponentActivity() {
         dlg.show()
     }
 
-    private val poll = object : Runnable { override fun run() { refresh(); ui.postDelayed(this, 1000) } }
+    private var nextChat = 0L
+    private val poll = object : Runnable { override fun run() {
+        refresh()
+        // น้องชวนคุยเองเป็นระยะ ให้ดูมีชีวิต
+        val now = android.os.SystemClock.uptimeMillis()
+        if (nextChat == 0L) nextChat = now + 60_000L
+        else if (now > nextChat && curTab == 0 && !Voice.busy()) {
+            Voice.say(this@MainActivity, Chat.idleLine())
+            nextChat = now + (60_000L..120_000L).random()
+        }
+        ui.postDelayed(this, 1000)
+    } }
     override fun onResume() { super.onResume(); Lic.guard(this); showProfile(); web?.onResume(); ui.post(poll) }
     override fun onPause() { super.onPause(); web?.onPause(); ui.removeCallbacks(poll) }
     override fun onDestroy() {

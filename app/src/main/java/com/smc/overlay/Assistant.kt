@@ -19,6 +19,9 @@ object Voice {
     var text = ""; private set
     var start = 0L; private set
     var until = 0L; private set
+    @Volatile var listening = false
+    /** กำลังพูดหรือฟังอยู่ (ระหว่างนี้หยุดอ่านจอ กันตัวน้องถูกอ่านเป็นแท่งเทียน) */
+    fun busy() = listening || SystemClock.uptimeMillis() < until
     private var tts: TextToSpeech? = null
     private var ready = false
     private var pending: String? = null
@@ -70,7 +73,13 @@ object Brain {
 
     fun reply(q: String): Reply = when {
         has(q, "โค้ด", "พัฒนา", "ซอร์ส", "เซิร์ฟเวอร์", "ฐานข้อมูล", "supabase", "github", "รหัสแอดมิน", "แก้แอป", "ใครสร้าง") ->
-            Reply("เรื่องเบื้องหลังการพัฒนา หนูบอกไม่ได้นะคะ ถามเรื่องการใช้งานได้เลยค่ะ")
+            Reply("เรื่องเบื้องหลังการพัฒนา หนูบอกไม่ได้นะคะ ถามเรื่องการใช้งานได้เลยค่ะ", "secret")
+        has(q, "ข่าว") -> Reply(News.spoken())
+        has(q, "วางแผน") -> Reply("กำลังวางแผนให้นะคะ", "plan")
+        has(q, "ซ่อนเส้น", "ปิดเส้น") -> Reply("ซ่อนเส้นให้แล้วค่ะ", "hide")
+        has(q, "แสดงเส้น", "เปิดเส้น") -> Reply("แสดงเส้นให้แล้วค่ะ", "show")
+        has(q, "ซ่อนโซน", "ปิดโซน") -> Reply("ซ่อนโซนให้แล้วค่ะ", "zones_off")
+        has(q, "แสดงโซน", "เปิดโซน") -> Reply("แสดงโซนให้แล้วค่ะ", "zones_on")
         has(q, "หยุด", "ปิดสแกน") -> Reply("หยุดสแกนให้แล้วค่ะ", "stop")
         has(q, "ใช้ยังไง", "เริ่มใช้", "สอน", "ตั้งค่าครั้งแรก") ->
             Reply("แคปหน้าจอ MT5 เต็มจอ เลือกภาพในแอป ดูเครื่องหมายถูกในแท็บตั้งค่า แล้วกดเริ่มสแกนค่ะ")
@@ -82,7 +91,7 @@ object Brain {
         has(q, "idm", "กวาด") -> Reply("ถ้าแผนขึ้นว่ารอกวาด ให้รอก่อน อย่าไล่ราคานะคะ")
         has(q, "อัปเดต", "อัพเดต") -> Reply("ถ้ามีรุ่นใหม่ แอปจะแจ้งให้เองค่ะ")
         has(q, "สวัสดี", "หวัดดี") -> Reply("สวัสดีค่ะ วันนี้ให้หนูช่วยอะไรดีคะ")
-        else -> Reply("ข้อนี้หนูยังไม่รู้ค่ะ ลองถามเรื่องสแกน สัญญาณ หรือสมุดเทรดดูนะคะ")
+        else -> Reply("", "ai")
     }
 
     private fun signal(): Reply {
@@ -99,13 +108,16 @@ class AssistantView(ctx: Context) : View(ctx) {
     var title = ""
     var sub = ""
 
-    private val sheets = intArrayOf(R.drawable.ai_idle, R.drawable.ai_talk, R.drawable.ai_scan, R.drawable.ai_cheer).map {
-        BitmapFactory.decodeResource(resources, it, BitmapFactory.Options().apply { inScaled = false })
+    companion object {
+        private var cache: List<Bitmap>? = null
     }
+    private val sheets = cache ?: intArrayOf(R.drawable.ai_idle, R.drawable.ai_talk, R.drawable.ai_scan, R.drawable.ai_cheer).map {
+        BitmapFactory.decodeResource(resources, it, BitmapFactory.Options().apply { inScaled = false })
+    }.also { cache = it }
     private val bmp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val txt = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 26f; typeface = Fonts.bold(ctx) }
+    private val txt = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 30f; typeface = Fonts.bold(ctx) }
     private val src = Rect()
     private val dst = RectF(78f, 72f, 562f, 820f)
     private val oval = RectF()
