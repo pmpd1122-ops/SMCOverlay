@@ -827,12 +827,7 @@ class CaptureService : Service() {
         override fun run() {
             try {
                 val now = android.os.SystemClock.uptimeMillis()
-                if (nextChat == 0L) nextChat = now + 600_000L
-                else if (now > nextChat && !Voice.busy()) {
-                    if (Voice.enabled(this@CaptureService)) Voice.say(this@CaptureService, Chat.idleLine())
-                    nextChat = now + 600_000L
-                }
-                val talking = Voice.busy()
+                val talking = Voice.busy() && !WakeService.appVisible
                 if (talking && girl == null) {
                     val d = resources.displayMetrics.density
                     val v = AssistantView(this@CaptureService)
@@ -879,6 +874,10 @@ class CaptureService : Service() {
     private var lastDash: Dash? = null; private var lastClip: RectF? = null; private var lastStatus = ""
 
     override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (rootIntent?.component?.className != VoiceActivity::class.java.name) stopSelf()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         CrashLog.install(this)
@@ -2686,8 +2685,8 @@ class MainActivity : ComponentActivity() {
         ui.postDelayed(this, 1000)
     } }
     override fun onResume() {
-        super.onResume(); WakeService.ensure(this); Lic.guard(this); showProfile(); web?.onResume(); ui.post(poll) }
-    override fun onPause() { super.onPause(); web?.onPause(); ui.removeCallbacks(poll) }
+        super.onResume(); WakeService.appVisible = true; WakeService.ensure(this); Lic.guard(this); showProfile(); web?.onResume(); ui.post(poll) }
+    override fun onPause() { super.onPause(); WakeService.appVisible = false; web?.onPause(); ui.removeCallbacks(poll) }
     override fun onDestroy() {
         scan?.cancelQuiet()
         val w = web

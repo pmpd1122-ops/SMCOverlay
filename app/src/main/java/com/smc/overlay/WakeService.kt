@@ -17,6 +17,7 @@ import android.view.WindowManager
 /** ฟังคำเรียก "น้องเลขา" ตลอด แม้ไม่ได้สแกน */
 class WakeService : Service() {
     companion object {
+        @Volatile var appVisible = false
         /** เรียกตอนแอปอยู่บนจอเท่านั้น (ข้อกำหนดของ Android) */
         fun ensure(c: Context) {
             if (!WakeWord.trained(c) || c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
@@ -31,7 +32,7 @@ class WakeService : Service() {
     /** โชว์ตัวน้องตอนฟังหรือพูด (ตอนสแกน CaptureService เป็นคนโชว์) */
     private val tick = object : Runnable {
         override fun run() {
-            val show = Voice.busy() && !CaptureService.active && Settings.canDrawOverlays(this@WakeService)
+            val show = Voice.busy() && !appVisible && !CaptureService.active && Settings.canDrawOverlays(this@WakeService)
             if (show && girl == null) {
                 val d = resources.displayMetrics.density
                 val lp = WindowManager.LayoutParams((240 * d).toInt(), (320 * d).toInt(),
@@ -67,6 +68,13 @@ class WakeService : Service() {
         main.post(tick)
         WakeWord.start(applicationContext) { main.post { Listener.start(this) } }
         return START_NOT_STICKY
+    }
+
+    /** ปัดแอปออก = ปิดน้องทั้งหมด */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (rootIntent?.component?.className == VoiceActivity::class.java.name) return
+        stopService(Intent(this, CaptureService::class.java))
+        stopSelf()
     }
 
     override fun onDestroy() {

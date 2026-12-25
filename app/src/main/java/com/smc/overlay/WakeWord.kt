@@ -23,10 +23,10 @@ object WakeWord {
     fun start(ctx: Context, onWake: () -> Unit) {
         if (run || !trained(ctx)) return
         val temps = try { load(ctx) } catch (_: Throwable) { return }
-        // เกณฑ์ตัดสิน: อิงความต่างระหว่างตัวอย่างของผู้ใช้เอง (ปรับ 1.15 ได้ มาก = เรียกติดง่ายขึ้น)
+        // เกณฑ์ตัดสิน: อิงความต่างระหว่างตัวอย่างของผู้ใช้เอง (ปรับ 1.0 ได้ มาก = เรียกติดง่ายขึ้น)
         var limit = 0f
         for (i in temps.indices) for (j in i + 1 until temps.size) limit = max(limit, dtw(temps[i], temps[j]))
-        limit *= 1.15f
+        limit *= 1.0f
         run = true
         thread = Thread {
             while (run) {

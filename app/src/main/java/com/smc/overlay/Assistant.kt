@@ -36,6 +36,15 @@ object Voice {
         return on
     }
 
+    private val watch = object : Runnable {
+        override fun run() {
+            if (tts?.isSpeaking == true) {
+                until = maxOf(until, SystemClock.uptimeMillis() + 800)
+                main.postDelayed(this, 200)
+            }
+        }
+    }
+
     fun say(ctx: Context, msg: String, pose: Int = TALK) {
         val app = ctx.applicationContext
         main.post {
@@ -43,6 +52,8 @@ object Voice {
             start = SystemClock.uptimeMillis()
             until = start + maxOf(3200L, msg.length * 90L)
             if (!enabled(app)) return@post
+            main.removeCallbacks(watch)
+            main.postDelayed(watch, 600)
             val t = tts
             if (t != null && ready) {
                 t.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "mt5z")

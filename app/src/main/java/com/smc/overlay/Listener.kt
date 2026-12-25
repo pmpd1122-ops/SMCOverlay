@@ -21,7 +21,7 @@ object Listener {
         Voice.say(s, "คะ")
         val r = SpeechRecognizer.createSpeechRecognizer(s)
         rec = r
-        val timeout = Runnable { if (rec === r) { close(); Voice.say(s, "ไม่ได้ยินค่ะ เรียกใหม่นะคะ") } }
+        val timeout = Runnable { if (rec === r) { close() } }
         r.setRecognitionListener(object : RecognitionListener {
             override fun onResults(b: Bundle?) {
                 if (rec !== r) return
@@ -34,10 +34,10 @@ object Listener {
                 if (rec !== r) return
                 main.removeCallbacks(timeout)
                 close()
-                Voice.say(s, "ไม่ได้ยินค่ะ เรียกใหม่นะคะ")
             }
             override fun onReadyForSpeech(p: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
+            // เริ่มพูดแล้ว ไม่ตัดกลางประโยค (กันค้างไว้ที่ 30 วินาที)
+            override fun onBeginningOfSpeech() { main.removeCallbacks(timeout); main.postDelayed(timeout, 30000) }
             override fun onRmsChanged(v: Float) {}
             override fun onBufferReceived(b: ByteArray?) {}
             override fun onEndOfSpeech() {}
@@ -49,7 +49,10 @@ object Listener {
             if (rec === r) {
                 r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH"))
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
+                    // เงียบ 2 วินาทีจึงถือว่าพูดจบ (บางเครื่องอาจไม่ทำตาม)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L))
                 main.postDelayed(timeout, 12000)
             }
         }, 900)
