@@ -13,6 +13,7 @@ object WakeWord {
     private const val RATE = 16000
     private const val HOP = 160
     private const val WIN = 400
+    private const val STRICT = 1.0f
     @Volatile private var run = false
     private var thread: Thread? = null
 
@@ -23,19 +24,21 @@ object WakeWord {
     fun start(ctx: Context, onWake: () -> Unit) {
         if (run || !trained(ctx)) return
         val temps = try { load(ctx) } catch (_: Throwable) { return }
-        // เกณฑ์ตัดสิน: อิงความต่างระหว่างตัวอย่างของผู้ใช้เอง (ปรับ 1.0 ได้ มาก = เรียกติดง่ายขึ้น)
-        var limit = 0f
-        for (i in temps.indices) for (j in i + 1 until temps.size) limit = max(limit, dtw(temps[i], temps[j]))
-        limit *= 1.0f
+        // เกณฑ์ตัดสิน: ค่าเฉลี่ยความต่างระหว่างตัวอย่างของผู้ใช้ (STRICT มาก = เรียกติดง่ายขึ้น)
+        var sum = 0f; var pairs = 0
+        for (i in temps.indices) for (j in i + 1 until temps.size) { sum += dtw(temps[i], temps[j]); pairs++ }
+        if (pairs == 0) return
+        val limit = sum / pairs * STRICT
         run = true
         thread = Thread {
             while (run) {
                 try {
                     if (Voice.busy()) { Thread.sleep(200); continue }
                     val f = capture { run && !Voice.busy() } ?: continue
-                    val hit = temps.any { t ->
-                        f.size > t.size * 0.65 && f.size < t.size * 1.5 && dtw(f, t) <= limit
-                    }
+                    // ต้องเหมือนอย่างน้อย 2 ใน 3 ตัวอย่าง และยาวใกล้เคียงกัน
+                    val hit = temps.count { t ->
+                        f.size > t.size * 0.75 && f.size < t.size * 1.3 && dtw(f, t) <= limit
+                    } >= 2
                     if (hit && run && !Voice.busy()) onWake()
                 } catch (_: Throwable) { SystemClock.sleep(2000) }
             }
@@ -77,9 +80,9 @@ object WakeWord {
             var noise = 200.0; var quiet = 0; var talking = false
             while (go()) {
                 val b = ShortArray(HOP)
-                if (rec.read(b, 0, HOP) != HOP) return null
+                if (rec.read(b, 0, HOP) != HOP) { SystemClock.sleep(1000); return null }
                 val rms = sqrt(b.sumOf { it.toDouble() * it } / HOP)
-                val loud = rms > max(noise * 3, 500.0)
+                val loud = rms > max(noise * 3, 800.0)
                 if (!talking) {
                     pre.addLast(b); if (pre.size > 10) pre.removeFirst()
                     if (loud) { talking = true; seg.addAll(pre) } else noise = noise * 0.95 + rms * 0.05
@@ -89,7 +92,7 @@ object WakeWord {
                     if (quiet >= 30) {
                         val n = seg.size - 20
                         // สั้นไปหรือยาวไป (คุยกันปกติ) ให้ข้าม
-                        if (n in 35..180) return mfcc(seg.subList(0, n))
+                        if (n in 45..150) return mfcc(seg.subList(0, n))
                         talking = false; quiet = 0; seg.clear(); pre.clear()
                     }
                 }

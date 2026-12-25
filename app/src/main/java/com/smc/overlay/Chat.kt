@@ -9,6 +9,7 @@ import java.util.Locale
 object Chat {
     fun handle(ctx: Context, q: String, done: (Reply) -> Unit) {
         Cloud.sync(ctx)
+        Apps.open(ctx, q)?.let { done(Reply(it)); return }
         val local = Brain.reply(q)
         val rule = if (local.cmd == "secret") null else remember(ctx, q) ?: think(q)
         val other = local.cmd != "ai" || local.text.isNotEmpty() || rule != null

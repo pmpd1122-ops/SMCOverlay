@@ -1694,6 +1694,7 @@ class MainActivity : ComponentActivity() {
             buildUi()
             News.refresh(sp)
             Owner.gate(this) { if (!WakeWord.trained(this)) trainWake() }
+            scanFromVoice(intent)
             val wanted = intent.getIntExtra("tab", -1)
             if (wanted >= 0) showTab(wanted)
             else if (s == null) Voice.say(this, "สวัสดีค่ะ ฉันคือเลขาส่วนตัวของคุณ")
@@ -2615,8 +2616,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        scanFromVoice(intent)
         val wanted = intent.getIntExtra("tab", -1)
         if (wanted >= 0) showTab(wanted)
+    }
+
+    /** สั่งสแกนด้วยเสียง: กดปุ่มให้เอง เหลือแค่กดอนุญาตตามที่ Android บังคับ */
+    private fun scanFromVoice(i: Intent) {
+        if (!i.getBooleanExtra("scan", false)) return
+        i.removeExtra("scan")
+        ui.postDelayed({ if (!CaptureService.active) onMain() }, 600)
     }
 
     private fun listen() {

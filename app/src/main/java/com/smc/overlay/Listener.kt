@@ -22,6 +22,8 @@ object Listener {
         val r = SpeechRecognizer.createSpeechRecognizer(s)
         rec = r
         val timeout = Runnable { if (rec === r) { close() } }
+        var retried = false
+        var ask: Intent? = null
         r.setRecognitionListener(object : RecognitionListener {
             override fun onResults(b: Bundle?) {
                 if (rec !== r) return
@@ -33,7 +35,11 @@ object Listener {
             override fun onError(error: Int) {
                 if (rec !== r) return
                 main.removeCallbacks(timeout)
-                close()
+                val i = ask
+                if (!retried && i != null && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                    retried = true
+                    main.postDelayed({ if (rec === r) { r.startListening(i); main.postDelayed(timeout, 12000) } }, 300)
+                } else close()
             }
             override fun onReadyForSpeech(p: Bundle?) {}
             // เริ่มพูดแล้ว ไม่ตัดกลางประโยค (กันค้างไว้ที่ 30 วินาที)
@@ -47,12 +53,14 @@ object Listener {
         // รอให้น้องพูด "คะ" จบก่อน จะได้ไม่ได้ยินเสียงตัวเอง
         main.postDelayed({
             if (rec === r) {
-                r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
                     // เงียบ 2 วินาทีจึงถือว่าพูดจบ (บางเครื่องอาจไม่ทำตาม)
                     .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
-                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L))
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+                ask = i
+                r.startListening(i)
                 main.postDelayed(timeout, 12000)
             }
         }, 900)
@@ -72,9 +80,10 @@ object Listener {
             .putExtra("tab", tab))
         else if (a.cmd == "stop") { s.stopService(Intent(s, CaptureService::class.java)); Live.clear() }
         else if (a.cmd == "start" && !CaptureService.active) {
-            Voice.say(s, "กดเริ่มสแกนแล้วกดอนุญาตด้วยนะคะ")
+            Voice.say(s, "กดสแกนให้แล้วค่ะ ช่วยกดอนุญาตบนจอด้วยนะคะ")
             s.startActivity(Intent(s, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra("scan", true))
         }
         else CaptureService.voice(a.cmd)
     }
