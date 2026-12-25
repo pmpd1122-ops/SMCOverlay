@@ -834,7 +834,7 @@ class CaptureService : Service() {
                     if (Voice.enabled(this@CaptureService)) Voice.say(this@CaptureService, Chat.idleLine())
                     nextChat = now + 600_000L
                 }
-                val talking = android.os.SystemClock.uptimeMillis() < Voice.until
+                val talking = Voice.busy()
                 if (talking && girl == null) {
                     val d = resources.displayMetrics.density
                     val v = AssistantView(this@CaptureService)
@@ -889,7 +889,9 @@ class CaptureService : Service() {
         nm.createNotificationChannel(NotificationChannel("smc_alert", "แจ้งเตือนสัญญาณ", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) })
         val n = Notification.Builder(this, "smc").setContentTitle("SMC Overlay กำลังทำงาน")
             .setSmallIcon(android.R.drawable.ic_menu_view).build()
-        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        val mic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+            (if (mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0))
 
         if (running) return START_NOT_STICKY
         Memory.bars.clear(); Memory.delta = 0.0; loadMem()
@@ -939,6 +941,13 @@ class CaptureService : Service() {
         running = true
         active = true
         bg.postDelayed(tick, 800)
+        if (mic) WakeWord.start(applicationContext) {
+            main.post {
+                Voice.listening = true
+                try { startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                catch (_: Throwable) { Voice.listening = false }
+            }
+        }
         return START_NOT_STICKY
     }
 
@@ -1618,6 +1627,7 @@ class CaptureService : Service() {
         if (drawnAt - lastSave > 15000) { saveMem(); lastSave = drawnAt }
     }
     override fun onDestroy() {
+        WakeWord.stop()
         running = false
         active = false
         Live.clear()
@@ -1668,6 +1678,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) trainWake() }
+
+    /** สอนคำปลุก "น้องเลขา" */
+    private fun trainWake() {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            micPermission.launch(android.Manifest.permission.RECORD_AUDIO); return
+        }
+        if (CaptureService.active) { Toast.makeText(this, "หยุดสแกนก่อน แล้วค่อยสอนเสียงนะคะ", Toast.LENGTH_LONG).show(); return }
+        Thread {
+            val tell = { m: String -> runOnUiThread { Toast.makeText(this, m, Toast.LENGTH_SHORT).show() } }
+            while (Voice.busy()) Thread.sleep(200)
+            val ok = try { WakeWord.train(applicationContext, tell) } catch (_: Throwable) { false }
+            tell(if (ok) "จำเสียงแล้วค่ะ กดเริ่มสแกน แล้วเรียก น้องเลขา ได้เลย" else "ไม่ได้ยินเสียง ลองกด 👂 ใหม่นะคะ")
+        }.start()
+    }
+
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         if (!Auth.loggedIn(this)) { toLogin(); return }
@@ -1677,6 +1703,7 @@ class MainActivity : ComponentActivity() {
         try {
             buildUi()
             News.refresh(sp)
+            Owner.gate(this) { if (!WakeWord.trained(this)) trainWake() }
             val wanted = intent.getIntExtra("tab", -1)
             if (wanted >= 0) showTab(wanted)
             else if (s == null) Voice.say(this, "สวัสดีค่ะ ฉันคือเลขาส่วนตัวของคุณ")
@@ -2083,6 +2110,10 @@ class MainActivity : ComponentActivity() {
         }
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         controls.addView(mainBtn, LinearLayout.LayoutParams(0, dp(56), 1f))
+        controls.addView(pill("👂") {
+            if (WakeWord.trained(this)) { WakeWord.clear(this); WakeWord.stop(); Toast.makeText(this, "ปิดคำปลุกแล้ว กดอีกครั้งเพื่อสอนใหม่", Toast.LENGTH_LONG).show() }
+            else trainWake()
+        }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { leftMargin = dp(10) })
         controls.addView(pill("🎤") { listen() }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { leftMargin = dp(10) })
         controls.addView(pill(if (Voice.enabled(this)) "🔊" else "🔇") { v -> v.text = if (Voice.toggle(this)) "🔊" else "🔇" },
             LinearLayout.LayoutParams(dp(56), dp(56)).apply { leftMargin = dp(10) })
